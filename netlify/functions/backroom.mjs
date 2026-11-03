@@ -27,7 +27,7 @@ const READ_OPS = new Set(['auth_logout', 'me', 'account_password', 'dashboard', 
   'puzzles', 'puzzle_check', 'analytics', 'activity', 'errors', 'sponsors', 'sponsorship_report']);
 const EDITOR_OPS = new Set(['day_save', 'nod_save', 'puzzle_save', 'puzzle_archive', 'publish',
   'sponsor_save', 'sponsor_archive', 'sponsorship_save', 'sponsorship_delete']);
-const OWNER_OPS = new Set(['team', 'team_invite', 'team_update', 'team_remove', 'settings', 'settings_save', 'delete_player']);
+const OWNER_OPS = new Set(['team', 'team_invite', 'team_update', 'team_remove', 'settings', 'settings_save', 'analytics_save', 'delete_player']);
 const BUILD_OPS = new Set(['build_data', 'freeze', 'refreeze']);
 
 const holeStrokes = m => (m || []).reduce((t, x) => t + (x.g || 0) + (x.b || 0), 0);
@@ -59,6 +59,11 @@ async function setSetting(sql, key, value) {
     on conflict (key) do update set value = excluded.value, updated_at = now()`;
 }
 const orgOf = async sql => ({ ...DEFAULT_ORG, ...((await getSetting(sql, 'org')) || {}) });
+const GA4_RE = /^G-[A-Z0-9]{4,12}$/;
+const analyticsOf = async sql => {
+  const a = (await getSetting(sql, 'analytics')) || {};
+  return { ga4: GA4_RE.test(String(a.ga4 || '')) ? a.ga4 : null, ga4Debug: !!a.ga4Debug };
+};
 const lastPublishAt = async sql => (await getSetting(sql, 'last_publish'))?.at || null;
 
 /** Reserve + approved chains never scheduled (past or future), counted by length. */
@@ -719,8 +724,20 @@ export default async (req) => {
         return json({ ok: true });
       }
 
-      case 'settings':
-        return json({ ok: true, org: await orgOf(sql) });
+      case 'settings': {
+        const [org, analytics] = await Promise.all([orgOf(sql), analyticsOf(sql)]);
+        return json({ ok: true, org, analytics });
+      }
+
+      case 'analytics_save': {
+        // An empty ID disconnects GA4; anything else must be a GA4 Measurement ID.
+        const ga4 = String(body.ga4 ?? '').trim().toUpperCase();
+        if (ga4 && !GA4_RE.test(ga4)) return bad('Measurement ID looks like G-XXXXXXXXXX.');
+        const analytics = { ga4: ga4 || null, ga4Debug: !!body.ga4Debug };
+        await setSetting(sql, 'analytics', analytics);
+        await audit(sql, me, ga4 ? 'analytics.save' : 'analytics.disconnect', ga4 || null, analytics);
+        return json({ ok: true, analytics });
+      }
 
       case 'settings_save': {
         const name = cleanText(body.name, 60);

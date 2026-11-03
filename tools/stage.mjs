@@ -2,7 +2,7 @@
 // Assembles the publishable site into public/. Only what's listed here reaches the
 // web — puzzles.json, the phrase graph and the tooling stay in the repo, because
 // serving them would hand out every answer in plaintext.
-import { mkdirSync, copyFileSync, existsSync, rmSync, readdirSync, statSync } from 'node:fs';
+import { mkdirSync, copyFileSync, existsSync, rmSync, readdirSync, statSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 
@@ -36,6 +36,22 @@ if (!existsSync('backroom/index.html')) { console.error('  FATAL: backroom/index
 mkdirSync('public/backroom', { recursive: true });
 copyFileSync('backroom/index.html', 'public/backroom/index.html'); copied++;
 copyTree('backroom/js', 'public/backroom/js');
+
+// The tracking registry is written once, in netlify/lib/tracking.mjs, and the
+// Backroom's Tracking page imports a verbatim copy — so the docs can't drift
+// from the code. Staged after backroom/js so it always wins; no copy, or a
+// copy that differs, fails the build.
+{
+  const src = 'netlify/lib/tracking.mjs', dest = 'public/backroom/js/tracking.mjs';
+  try {
+    copyFileSync(src, dest);
+    if (!readFileSync(src).equals(readFileSync(dest))) throw new Error(`${dest} differs from ${src}`);
+    copied++;
+  } catch (e) {
+    console.error('  FATAL: tracking registry not staged — ' + e.message);
+    process.exit(1);
+  }
+}
 
 try {
   execFileSync('npx', ['--no-install', '@tailwindcss/cli', '-i', 'backroom/src/app.css', '-o', 'public/backroom/app.css', '--minify'],

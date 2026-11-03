@@ -496,7 +496,8 @@ body.playing .tabs{display:none}
 .sponsor{
   display:flex;align-items:center;justify-content:center;gap:9px;
   width:fit-content;max-width:100%;margin:12px auto 0;padding:4px 8px;
-  font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);font-weight:700;text-decoration:none
+  font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);font-weight:700;text-decoration:none;
+  white-space:nowrap
 }
 .sponsor img{display:block;flex:none;width:auto;height:auto;max-height:22px;max-width:120px;object-fit:contain}
 a.sponsor{transition:color .16s}
@@ -1428,6 +1429,8 @@ const STREAK_HOLE = `<i class="sd hole" title="tomorrow"><svg viewBox="0 0 24 24
 const streakHTML = () => {
   const n = streakLen();
   if(!n) return '';
+  // once per day per device, like the sponsor impression
+  try{ if(localStorage.getItem('links.streakSent') !== todayKey()){ localStorage.setItem('links.streakSent', todayKey()); TRACK.event('streak', { length: n }); } }catch(e){}
   // A ball return: the golf hole waits at the right, every day of the run is
   // a ball that rolls down into its slot (oldest first, so nobody collides),
   // and short streaks still show the empty rack behind them. The scroller is
@@ -1599,7 +1602,7 @@ const NET = {
       // the network is back — report any failures the phone was carrying
       try{
         const q = JSON.parse(localStorage.getItem('links.neterr') || '[]');
-        if(q.length){ localStorage.removeItem('links.neterr'); q.forEach(e => this.ping('neterr_' + e.t + '_' + e.op)); }
+        if(q.length){ localStorage.removeItem('links.neterr'); q.forEach(e => signal('neterr_' + e.t + '_' + e.op, null, 'exception', { description: 'neterr_' + e.t + '_' + e.op, fatal: false })); }
       }catch(e){}
       this.club = res.data.club; this.day = res.data.today; this.at = Date.now(); this.state = 'ok';
       try{ localStorage.setItem('links.club', JSON.stringify({ at: this.at, day: this.day, club: this.club })); }catch(e){}
@@ -1630,6 +1633,117 @@ const NET = {
   }
 };
 NET.restore();
+
+/* ═══════════════════════════════════════════════════════════════
+   ANALYTICS — optional Google Analytics 4, switched on from the
+   backroom (Settings → Analytics) with no deploy. Every signal is
+   listed in netlify/lib/tracking.mjs; keep the two in step.
+   It never sends anything that identifies a person — no names,
+   emails, friend codes, guesses or answers, only days, numbers and
+   enums. Global Privacy Control or Do Not Track means it never loads.
+   ═══════════════════════════════════════════════════════════════ */
+const TRACK = {
+  q: [],                 // events fired before gtag is set up
+  dead: (() => { try{ return navigator.globalPrivacyControl === true || navigator.doNotTrack === '1' || window.doNotTrack === '1'; }catch(e){ return true; } })(),
+  live: false,
+  page_: null,           // last virtual page sent, so a re-tap isn't a second view
+  props: '',
+
+  // only short, plain values survive: anything that looks like an email is dropped.
+  // An `items` array of plain objects is kept, each item cleaned the same way.
+  clean(params){
+    const out = {};
+    for(const [k, v] of Object.entries(params || {})){
+      if(!/^[a-z_]{1,40}$/.test(k) || v == null) continue;
+      if(k === 'items'){
+        if(Array.isArray(v)){
+          const items = v.slice(0, 10).filter(it => it && typeof it === 'object' && !Array.isArray(it))
+            .map(it => this.clean(Object.fromEntries(Object.entries(it).filter(([, x]) => x == null || typeof x !== 'object'))))
+            .filter(it => Object.keys(it).length);
+          if(items.length) out.items = items;
+        }
+        continue;
+      }
+      if(typeof v === 'number'){ if(isFinite(v)) out[k] = v; }
+      else if(typeof v === 'boolean') out[k] = v;
+      else { const s = String(v).slice(0, 100); if(!s.includes('@')) out[k] = s; }
+    }
+    return out;
+  },
+  send(...args){
+    if(this.dead) return;
+    if(this.live){ try{ window.gtag(...args); }catch(e){} }
+    else if(this.q.length < 100) this.q.push(args);
+  },
+  event(name, params){
+    if(this.dead || !/^[a-z][a-z0-9_]{0,39}$/.test(name)) return;
+    this.send('event', name, this.clean(params));
+  },
+  page(title, path){
+    if(this.dead || this.page_ === path) return;
+    this.page_ = path;
+    const loc = location.origin + path;
+    this.send('set', { page_location: loc, page_title: title });
+    this.send('event', 'page_view', { page_title: title, page_location: loc });
+  },
+  // who's playing, in buckets — refreshed whenever any of it might change
+  who(){
+    if(this.dead) return;
+    try{
+      const n = streakLen();
+      const props = {
+        master_mode: MASTER.on ? 'on' : 'off',
+        has_club: (NET.club || []).some(p => !p.isMe),
+        streak_bucket: n === 0 ? '0' : n <= 2 ? '1-2' : n <= 6 ? '3-6' : '7+'
+      };
+      const key = JSON.stringify(props);
+      if(key === this.props) return;
+      this.props = key;
+      this.send('set', 'user_properties', props);
+    }catch(e){}
+  },
+  // deferred until the game is idle; any failure just means no analytics
+  async boot(){
+    if(this.dead || this.booted) return;
+    this.booted = true;
+    let cfg = null;
+    try{
+      const ctrl = new AbortController(); setTimeout(() => ctrl.abort(), 4000);
+      const r = await fetch('/api/config', { signal: ctrl.signal });
+      cfg = r.ok ? await r.json() : null;
+    }catch(e){}
+    const id = cfg && typeof cfg.ga4 === 'string' && /^G-[A-Z0-9]{4,12}$/.test(cfg.ga4) ? cfg.ga4 : null;
+    if(!id){ this.dead = true; this.q = []; return; }
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function(){ window.dataLayer.push(arguments); };
+    window.gtag('js', new Date());
+    window.gtag('config', id, {
+      send_page_view: false,
+      page_location: location.origin + (this.page_ || '/'),
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false,
+      ...(cfg.ga4Debug ? { debug_mode: true } : {})
+    });
+    this.live = true;
+    const q = this.q; this.q = [];
+    q.forEach(args => { try{ window.gtag(...args); }catch(e){} });
+    const s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(id);
+    s.onerror = () => { this.dead = true; };
+    document.head.appendChild(s);
+  }
+};
+// One line at every call site: the internal beacon (when there is one) and
+// the GA4 event (when there is one). Neither can ever throw into gameplay.
+function signal(kind, day, ga4, params){
+  if(kind) NET.ping(kind, day);
+  if(ga4) try{ TRACK.event(ga4, params); }catch(e){}
+}
+const TAB_PAGES = { 's-today': ['Today', '/#today'], 's-club': ['Club', '/#club'], 's-you': ['You', '/#you'] };
+const playMode = () => S.ci < 0 ? 'demo' : S.practice ? 'practice' : 'daily';
+const holeResult = d => d <= -3 ? 'albatross' : d === -2 ? 'eagle' : d === -1 ? 'birdie' : d === 0 ? 'par'
+  : d === 1 ? 'bogey' : d === 2 ? 'double_bogey' : 'triple_bogey_plus';
 
 /* ═══════════════════════════════════════════════════════════════
    TODAY · CLUB · YOU
@@ -1742,15 +1856,17 @@ function showSponsor(date){
       : `<span class="sponsor">${inner}</span>`;
     const img = slot.querySelector('img');
     img.onerror = () => { slot.innerHTML = ''; };
+    const promo = { promotion_id: String(s.id), promotion_name: s.name, creative_slot: 'home', item_id: date,
+      items: [{ item_id: date, item_name: s.name, promotion_id: String(s.id), promotion_name: s.name, creative_slot: 'home' }] };
     img.onload = () => {
       try{
         if(localStorage.getItem('links.sponsorSeen') === date) return;
         localStorage.setItem('links.sponsorSeen', date);
       }catch(e){ return; }
-      NET.ping('sponsor_view', date);
+      signal('sponsor_view', date, 'view_promotion', promo);
     };
     const a = slot.querySelector('a');
-    if(a) a.addEventListener('click', () => NET.ping('sponsor_click', date));
+    if(a) a.addEventListener('click', () => signal('sponsor_click', date, 'select_promotion', promo));
   });
 }
 
@@ -2142,7 +2258,7 @@ $('#me-save').onclick = async ()=>{
   out.textContent = 'Saving…';
   if(email){
     const res = await NET.post('/claim', { email, name });
-    if(res.ok){ localStorage.setItem('links.email', email); }
+    if(res.ok){ const was = localStorage.getItem('links.email'); localStorage.setItem('links.email', email); if(was !== email) TRACK.event('sign_up', { method: 'email' }); }
     else if(!res.ok && res.status !== 0){ showFail(out, res, 'claim'); Snd.bonk(); return; }
   }
   NET.sync(true);
@@ -2328,13 +2444,13 @@ function renderClub(){
   };
   if($('#cc-copy')) $('#cc-copy').onclick = ()=> withIntro(async ()=>{
     const b = $('#cc-copy');
-    NET.ping('share_code');
+    signal('share_code', null, 'share', { method: 'copy', content_type: 'invite' });
     try{ await navigator.clipboard.writeText(ME.code); b.innerHTML = CHECK_SVG; b.classList.add('did'); Snd.solved(); }
     catch(e){ Snd.bonk(); }
     setTimeout(()=>{ b.innerHTML = COPY_SVG; b.classList.remove('did'); }, 1800);
   });
   if($('#cc-share')) $('#cc-share').onclick = ()=> withIntro(async ()=>{
-    NET.ping('share_code');
+    signal('share_code', null, 'share', { method: navigator.share ? 'native' : 'copy', content_type: 'invite' });
     const msg = inviteMsg();
     if(navigator.share){ navigator.share({ text: msg }).catch(()=>{}); return; }
     // no share sheet on this device — put the whole invite on the clipboard
@@ -2352,10 +2468,10 @@ function renderClub(){
 
   // any cell or header in the grid drills into that day
   box.querySelectorAll('[data-day]').forEach(el2=>{
-    el2.onclick = ()=>{ Snd.boot(); Snd.blip(); NET.ping('drill_down', el2.dataset.day); openDay(el2.dataset.day); };
+    el2.onclick = ()=>{ Snd.boot(); Snd.blip(); signal('drill_down', el2.dataset.day, 'select_content', { content_type: 'club_day', content_id: el2.dataset.day }); openDay(el2.dataset.day); };
   });
   box.querySelectorAll('a.nudge').forEach(a=>{
-    a.addEventListener('click', ()=> NET.ping('nudge'));
+    a.addEventListener('click', ()=> signal('nudge', null, 'nudge'));
   });
   // and so does the Today card
   const todayCard = box.querySelector('.card.board');
@@ -2372,6 +2488,7 @@ function renderClub(){
     const res = await NET.post('/friend', { friendCode: code });
     if(res.ok){
       NET.club = res.data.club; NET.at = Date.now();
+      signal(null, null, 'join_group', { group_id: 'club', method: 'code' });
       Snd.solved(); renderClub();
       $('#add-msg').textContent = 'Added ' + dotName(res.data.added.name || res.data.added.code) + '!';
     } else {
@@ -2474,7 +2591,7 @@ function renderYou(){
     if(!/^[^@\s]+@[^@\s.]+\.[^@\s]+$/.test(email)){ out.textContent = "That email doesn't look right."; Snd.bonk(); return; }
     out.textContent = 'Saving…';
     const res = await NET.post('/claim', { email, name: ME.name || null });
-    if(res.ok){ localStorage.setItem('links.email', email); Snd.solved(); renderYou(); }
+    if(res.ok){ localStorage.setItem('links.email', email); TRACK.event('sign_up', { method: 'email' }); Snd.solved(); renderYou(); }
     else { showFail(out, res, 'claim'); Snd.bonk(); }
   };
 
@@ -2492,6 +2609,7 @@ function renderYou(){
     }
     ME.adopt(res.data.player.code, res.data.token);
     localStorage.setItem('links.email', email);
+    TRACK.event('login', { method: 'email' });
     if(res.data.player.name) ME.name = res.data.player.name;
     for(const r of res.data.rounds || []){
       ROUNDS.save(r.date, { strokes: r.strokes, par: r.par, key: r.key, marks: r.marks || [] });
@@ -2506,6 +2624,7 @@ function renderYou(){
 /* ── tabs ── */
 const TAB_RENDER = { 's-today': renderToday, 's-club': renderClub, 's-you': renderYou };
 NET.on(()=>{
+  TRACK.who();
   if($('#s-club').classList.contains('on')) renderClub();
   // a round just synced: friends' scores may have arrived after the card opened
   const slot = $('#club-strip');
@@ -2517,6 +2636,7 @@ function goTab(id){
   TAB_RENDER[id]?.();
   if(id === 's-club') NET.sync();
   show(id);
+  if(TAB_PAGES[id]) TRACK.page(...TAB_PAGES[id]);
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on', t.dataset.scr===id));
 }
 $('#tabs').addEventListener('click', e=>{
@@ -2635,7 +2755,9 @@ function startCourse(i, practice){
   if(i >= 0) loadNods(DAYS[i]);
   S.ci=i; S.practice=!!practice; S.hi=0; S.hs=0; S.holeScores=[]; S.marks=[];
   const saved = !practice && i >= 0 ? PLAY.take(DAYS[i].date, courseKey(DAYS[i])) : null;
-  NET.ping(practice ? 'practice_start' : saved ? 'round_resume' : 'round_start', DAYS[i]?.date);
+  TRACK.page('Play', '/#play');
+  signal(practice ? 'practice_start' : saved ? 'round_resume' : 'round_start', DAYS[i]?.date, 'level_start',
+    { level_name: course().name, day: DAYS[i]?.date, mode: i < 0 ? 'demo' : practice ? 'practice' : saved ? 'resume' : 'daily' });
   if(saved){
     try{ resumeCourse(saved); return; }
     catch(e){ PLAY.clear(DAYS[i].date); S.hi=0; S.hs=0; S.holeScores=[]; S.marks=[]; }
@@ -2827,6 +2949,7 @@ $('#buy').onclick = async ()=>{
   const w = answer();
   if(S.revealed >= w.length) return;
   S.hs++; S.rowB++; S.revealed++;
+  signal(null, null, 'buy_letter', { day: course().date, hole_number: S.hi + 1, mode: playMode() });
   S.typed = S.typed.slice(1); S.pre = Math.min(S.pre, S.revealed);
   PLAY.save();
   Snd.buy(); renderStrokes(true); renderBoard();
@@ -2860,10 +2983,11 @@ const DICT = {
 
 function askWord(guess){
   Snd.nope();
+  TRACK.event('typo_prompt', { action: 'shown' });
   $('#word-word').textContent = guess;
   const sh = $('#sheet-word');
-  $('#word-fix').onclick = ()=>{ Snd.blip(); sh.classList.remove('on'); };
-  $('#word-anyway').onclick = ()=>{ Snd.blip(); sh.classList.remove('on'); S.confirmedWord = guess; submit(); };
+  $('#word-fix').onclick = ()=>{ Snd.blip(); TRACK.event('typo_prompt', { action: 'fixed' }); sh.classList.remove('on'); };
+  $('#word-anyway').onclick = ()=>{ Snd.blip(); TRACK.event('typo_prompt', { action: 'submitted' }); sh.classList.remove('on'); S.confirmedWord = guess; submit(); };
   sh.classList.add('on');
 }
 $('#sheet-word').addEventListener('click', e=>{ if(e.target.id==='sheet-word') e.currentTarget.classList.remove('on'); });
@@ -2899,6 +3023,7 @@ function alreadyTried(){
 }
 async function reject(){
   S.busy = true;
+  signal(null, null, 'guess_miss', { day: course().date, hole_number: S.hi + 1, mode: playMode() });
   const w = answer();
   const gifted = S.revealed < w.length;
   if(gifted){
@@ -2989,6 +3114,7 @@ async function toggleRemind(row){
   if(existing){
     try { await existing.unsubscribe(); } catch(e){}
     NET.post('/push', { action: 'off', endpoint: existing.endpoint });
+    TRACK.event('notifications', { enabled: false });
     note.textContent = REMIND_DEFAULT;
     paintRemind(); Snd.blip();
     return;
@@ -3012,7 +3138,7 @@ async function toggleRemind(row){
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUB) });
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
     const res = await NET.post('/push', { action: 'on', sub: sub.toJSON(), tz });
-    if(res.ok){ paintRemind(); note.textContent = 'On — see you at 9.'; Snd.solved(); }
+    if(res.ok){ paintRemind(); note.textContent = 'On — see you at 9.'; Snd.solved(); TRACK.event('notifications', { enabled: true }); }
     else { try { await sub.unsubscribe(); } catch(e){} showFail(note, res, 'push'); Snd.bonk(); }
   } catch(err){
     note.textContent = 'Could not turn notifications on — ' + (err.message || err.name);
@@ -3089,7 +3215,7 @@ $('#opt-snd').onclick = ()=>{
   paintSettings(); if(Snd.on){ Snd.boot(); Snd.blip(); }
 };
 $('#opt-master').onclick = ()=>{
-  MASTER.set(!MASTER.on); Snd.blip(); paintSettings();
+  MASTER.set(!MASTER.on); Snd.blip(); paintSettings(); TRACK.who();
   // redraw immediately so the change is visible behind the sheet
   if($('#s-play').classList.contains('on') && S.row < hole().words.length) renderBoard();
 };
@@ -3112,6 +3238,7 @@ async function endHole(){
   holeMarks = [];
   PLAY.saveAt(S.hi + 1);
   const v = term(used, p);
+  signal(null, null, 'hole_complete', { day: course().date, hole_number: S.hi + 1, strokes: used, par: p, result: holeResult(used - p), mode: playMode() });
   const holes = course().holes;
   const nH = holes.length;
   const at = S.hi, dest = at+1 < nH ? at+1 : at;
@@ -3148,7 +3275,8 @@ async function endHole(){
     </a>` : ''}
     <div class="actions"><button class="btn" id="nexthole">${S.hi+1 < course().holes.length ? 'Next hole' : 'See scorecard'}</button></div>`;
   const nodA = box.querySelector('.nod');
-  if(nodA && course().date) nodA.addEventListener('click', () => NET.ping('nod_click', course().date));
+  const nodDay = course().date, nodHole = S.hi + 1, nodType = h.nod && Object.hasOwn(NOD_ICONS, h.nod.icon) ? h.nod.icon : 'listen';
+  if(nodA && nodDay) nodA.addEventListener('click', () => signal('nod_click', nodDay, 'select_content', { content_type: 'nod', content_id: nodDay, hole_number: nodHole, nod_type: nodType }));
   // wire the button before any await, or it's dead while the card animates
   const nb = $('#nexthole');
   nb.onclick = ()=>{
@@ -3234,7 +3362,7 @@ $('#share-back').onclick = ()=>{ Snd.blip(); $('#sheet-share').classList.remove(
 $('#sheet-share').addEventListener('click', e=>{ if(e.target.id==='sheet-share') $('#sheet-share').classList.remove('on'); });
 
 $('#share-copy').onclick = async ()=>{
-  NET.ping('share_card', shareCtx?.c?.date);
+  signal('share_card', shareCtx?.c?.date, 'share', { method: 'copy', content_type: 'scorecard', item_id: shareCtx?.c?.date });
   const btn = $('#share-copy'), txt = $('#share-prev').textContent;
   try{
     await navigator.clipboard.writeText(txt);
@@ -3249,7 +3377,7 @@ $('#share-copy').onclick = async ()=>{
 };
 
 $('#share-native').onclick = async ()=>{
-  NET.ping('share_card', shareCtx?.c?.date);
+  signal('share_card', shareCtx?.c?.date, 'share', { method: 'native', content_type: 'scorecard', item_id: shareCtx?.c?.date });
   try{ await navigator.share({ title:'Links', text: shareText(shareCtx.c, shareCtx.r) }); Snd.blip(); }
   catch(err){ /* user dismissed the share sheet */ }
 };
@@ -3265,6 +3393,9 @@ async function endCourse(){
   });
   if(c.date) PLAY.clear(c.date);       // the round is home — nothing left to resume
   if(counted) NET.sync(true);          // fire and forget — the card shows regardless
+  signal(null, null, 'level_end', { level_name: c.name, day: c.date, success: true, score: d, strokes: total, par: p, mode: playMode() });
+  if(counted) signal(null, null, 'post_score', { score: total, level: c.date });
+  TRACK.who();
   const box = $('#sheet-course-in');
   box.innerHTML = `
     <div class="verdict">
@@ -3446,17 +3577,21 @@ setTimeout(() => DICT.load(), 2500);   // have the word list warm before the fir
 
 goTab('s-today');
 // one "open" beacon per day — the backroom's DAU
-try {
-  if (localStorage.getItem('links.pinged') !== todayKey()) {
-    localStorage.setItem('links.pinged', todayKey());
-    setTimeout(() => NET.ping('open'), 1200);
-  }
-} catch (e) {}
+function trackOpen(){
+  try {
+    if (localStorage.getItem('links.pinged') !== todayKey()) {
+      localStorage.setItem('links.pinged', todayKey());
+      setTimeout(() => signal('open'), 1200);
+    }
+  } catch (e) {}
+}
+trackOpen();
 // Catch up with the server after the first paint, never before it.
 // requestIdleCallback is missing on iOS before 16.4 — and an iPhone 7 can't go
 // past iOS 15 — so a bare reference here would throw and silently kill sync on
 // exactly the older devices this game is for.
 const afterBoot = async () => {
+  TRACK.boot(); TRACK.who();           // analytics config, off the critical path
   await NET.sync(true);
   if (inviteCode && ME.token && inviteCode !== ME.code) {
     const code = inviteCode; inviteCode = null;
@@ -3464,6 +3599,7 @@ const afterBoot = async () => {
     const res = await NET.post('/friend', { friendCode: code });
     if (res.ok) {
       NET.club = res.data.club; NET.at = Date.now();
+      signal(null, null, 'join_group', { group_id: 'club', method: 'invite_link' });
       renderClub(); Snd.solved();
       const out = $('#add-msg');
       if (out) out.textContent = 'Added ' + dotName(res.data.added.name || res.data.added.code) + ' — you are in their club!';

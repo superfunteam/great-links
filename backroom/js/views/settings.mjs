@@ -1,10 +1,11 @@
-// Settings (owner only): organisation details, embed snippet, publishing, danger zone.
+// Settings (owner only): organisation details, embed snippet, analytics (GA4), publishing, danger zone.
 import { api } from '../api.mjs';
-import { h, mount, pageHeader, section, field, input, button, descriptionList, confirmDialog, toast, busy, copyText, fmt } from '../ui.mjs';
+import { h, mount, pageHeader, section, field, input, toggle, button, descriptionList, confirmDialog, toast, busy, copyText, iconEl, id, fmt } from '../ui.mjs';
 import { publishNow, reloadMe } from '../app.mjs';
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const DEFAULT_ACCENT = '#17845A';
+const GA4_RE = /^G-[A-Z0-9]{4,12}$/;
 
 const rule = () => h('hr', { class: 'border-zinc-950/5 dark:border-white/10' });
 
@@ -14,7 +15,7 @@ const intro = (title, body) => h('div', { class: 'grid content-start gap-y-1' },
   h('p', { class: 'max-w-[50ch] text-base/6 text-pretty text-zinc-500 sm:text-sm/6 dark:text-zinc-400' }, body));
 
 export default async function view({ me }) {
-  const [{ org = {} }, dash] = await Promise.all([
+  const [{ org = {}, analytics = {} }, dash] = await Promise.all([
     api('settings'),
     api('dashboard').catch(() => null),
   ]);
@@ -61,6 +62,45 @@ export default async function view({ me }) {
       button({ label: 'Copy snippet', size: 'sm', icon: 'clipboard-document', onClick: () => copyText(snippet, 'Embed snippet copied.') }),
       button({ label: 'Open the game', size: 'sm', variant: 'ghost', icon: 'arrow-top-right-on-square', href: gameUrl, target: '_blank' })));
 
+  // ── Analytics (GA4) ────────────────────────────────────────────────────────
+  // The game reads this through /api/config (cached ~5 minutes), so no publish is needed.
+  let ga = { ga4: analytics?.ga4 || null, ga4Debug: !!analytics?.ga4Debug };
+  const gaId = input({ name: 'ga4-id', value: ga.ga4 || '', placeholder: 'G-XXXXXXXXXX', maxlength: '14', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', class: 'font-mono uppercase' });
+  const fGa = field({ label: 'Measurement ID', input: gaId, hint: 'In GA4, open Admin, then Data streams, then your web stream. Leave blank to turn GA4 off.' });
+  const debugHintId = id('hint');
+  const gaDebug = toggle({ name: 'ga4-debug', checked: ga.ga4Debug, 'aria-describedby': debugHintId });
+  const debugRow = h('div', { class: 'flex items-start gap-x-3' },
+    h('div', { class: 'flex h-lh items-center text-base/6 sm:text-sm/6' }, gaDebug),
+    h('div', { class: 'grid min-w-0 gap-y-1' },
+      h('label', { for: gaDebug.control.id, class: 'text-base/6 font-medium text-zinc-950 select-none sm:text-sm/6 dark:text-white' }, 'Debug mode'),
+      h('p', { id: debugHintId, class: 'text-base/6 text-pretty text-zinc-500 sm:text-sm/6 dark:text-zinc-400' }, 'Events also show up in GA4 DebugView while you test. Turn it off when you are done.')));
+  const gaStatus = h('div', { role: 'status' });
+  const renderGaStatus = () => mount(gaStatus, h('div', { class: 'flex items-start gap-x-2 text-base/6 sm:text-sm/6' },
+    h('div', { class: 'flex h-lh shrink-0 items-center' },
+      ga.ga4 ? iconEl('check-circle', 'size-5 shrink-0 fill-brand-600 sm:size-4 dark:fill-brand-500') : iconEl('information-circle', 'size-5 shrink-0 fill-zinc-400 sm:size-4 dark:fill-zinc-500')),
+    h('p', { class: 'min-w-0 text-pretty text-zinc-500 dark:text-zinc-400' },
+      ga.ga4
+        ? [h('span', { class: 'font-medium text-zinc-950 dark:text-white' }, 'Sending to ', h('span', { class: 'font-mono' }, ga.ga4)), ga.ga4Debug ? ', with debug mode on.' : '.']
+        : [h('span', { class: 'font-medium text-zinc-950 dark:text-white' }, 'Not connected.'), ' The game loads no Google scripts.'])));
+  renderGaStatus();
+  const gaSave = button({ label: 'Save analytics', type: 'submit' });
+  const gaForm = h('form', { class: 'grid max-w-md gap-y-6', novalidate: true, 'on:submit': async (e) => {
+    e.preventDefault();
+    fGa.setError(null);
+    const ga4 = gaId.value.trim().toUpperCase();
+    if (ga4 && !GA4_RE.test(ga4)) return fGa.setError('A Measurement ID looks like G-XXXXXXXXXX.');
+    try {
+      const res = await busy(gaSave, () => api('analytics_save', { ga4, ga4Debug: !!gaDebug.checked }));
+      ga = { ga4: res?.analytics?.ga4 ?? (ga4 || null), ga4Debug: res?.analytics?.ga4Debug ?? !!gaDebug.checked };
+      gaId.value = ga.ga4 || '';
+      gaDebug.checked = ga.ga4Debug;
+      renderGaStatus();
+      toast(ga.ga4 ? 'Analytics saved. Players pick it up within five minutes.' : 'GA4 is turned off.');
+    } catch (err) { err.status === 400 ? fGa.setError(err.message) : toast(err.message, { tone: 'error' }); }
+  } }, gaStatus, fGa, debugRow,
+    h('div', { class: 'flex flex-wrap items-center gap-3' }, gaSave,
+      button({ label: 'How tracking works', variant: 'ghost', size: 'sm', icon: 'signal', href: '#/tracking' })));
+
   // ── Publishing ─────────────────────────────────────────────────────────────
   const pubStatus = h('div');
   const renderPub = (b) => mount(pubStatus, descriptionList([
@@ -97,10 +137,12 @@ export default async function view({ me }) {
   } }, fCode, h('div', {}, delBtn));
 
   return h('div', { class: 'grid gap-y-10' },
-    pageHeader({ title: 'Settings', description: 'Organisation details, embedding and publishing.' }),
+    pageHeader({ title: 'Settings', description: 'Organisation details, embedding, analytics and publishing.' }),
     twoCol(intro('Organisation', 'How your newsroom appears to staff and players.'), orgForm),
     rule(),
     twoCol(intro('Embed the game', 'Paste this into any page on your site to run the game inline.'), embed),
+    rule(),
+    twoCol(intro('Analytics', 'Send gameplay events to your Google Analytics 4 property. Changes reach players within five minutes, no publish needed.'), gaForm),
     rule(),
     twoCol(intro('Publishing', 'Calendar edits reach players after a publish. Nods go live as soon as they are saved. Publishing rebuilds the game; it takes a minute or two.'),
       h('div', { class: 'grid max-w-md gap-y-4' }, pubStatus, h('div', {}, pubBtn))),

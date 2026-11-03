@@ -9,6 +9,8 @@ import { hashPassword, verifyPassword, secretEquals, hasRole, tempPassword } fro
 import {
   pickWinner, winnersByDay, beats, sharedDays, checkLogo, checkSponsorUrl, LOGO_MAX_BYTES
 } from '../netlify/lib/sponsors.mjs';
+import { TRACKING, AREAS } from '../netlify/lib/tracking.mjs';
+import { readFileSync } from 'node:fs';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('  ok  ' + name); };
@@ -207,5 +209,30 @@ t('oversize fails', () => {
   const big = Buffer.alloc(LOGO_MAX_BYTES + 1); Buffer.from(PNG).copy(big);
   assert.match(checkLogo(dataUrl('image/png', big)).error, /150 KB/);
 });
+
+console.log('tracking registry');
+const root = new URL('../', import.meta.url);
+const src = {};
+const fileText = f => (src[f] ??= readFileSync(new URL(f, root), 'utf8'));
+const eventSrc = fileText('netlify/functions/event.mjs');
+const KINDS = new Set(eventSrc.match(/const KINDS = new Set\(\[([^\]]*)\]\)/)[1].match(/'([^']+)'/g).map(q => q.slice(1, -1)));
+t('KINDS parsed from event.mjs', () => assert.ok(KINDS.size >= 5));
+t('ids unique', () => assert.equal(new Set(TRACKING.map(e => e.id)).size, TRACKING.length));
+for (const e of TRACKING) {
+  t(`${e.id}: fields`, () => {
+    for (const k of ['id', 'label', 'when']) assert.ok(typeof e[k] === 'string' && e[k].trim(), `${e.id}.${k}`);
+    assert.ok(e.where && typeof e.where.file === 'string' && e.where.file, `${e.id}.where.file`);
+    assert.ok(typeof e.where.fn === 'string' && e.where.fn, `${e.id}.where.fn`);
+    assert.ok(AREAS.includes(e.area), `${e.id}.area`);
+    assert.ok(Array.isArray(e.reports), `${e.id}.reports`);
+  });
+  t(`${e.id}: ${e.where.fn} is in ${e.where.file}`, () => assert.ok(fileText(e.where.file).includes(e.where.fn), `${e.where.fn} not found in ${e.where.file}`));
+  if (e.ga4) t(`${e.id}: ga4 ${e.ga4.name}`, () => {
+    assert.match(e.ga4.name, /^[a-z][a-z0-9_]*$/); assert.ok(e.ga4.name.length <= 40);
+    assert.ok(Array.isArray(e.ga4.params) && e.ga4.params.every(p => /^[a-z][a-z0-9_]{0,39}$/.test(p)));
+  });
+  if (e.internal != null && e.internal !== 'rounds table' && !e.internal.startsWith('neterr_'))
+    t(`${e.id}: kind ${e.internal} accepted by /api/event`, () => assert.ok(KINDS.has(e.internal), `${e.internal} missing from event.mjs KINDS`));
+}
 
 console.log(`\n${n} checks passed`);

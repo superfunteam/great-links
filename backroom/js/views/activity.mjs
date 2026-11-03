@@ -18,6 +18,8 @@ const ACTIONS = {
   team_update: 'Updated a teammate',
   team_remove: 'Removed a teammate',
   settings_save: 'Updated settings',
+  analytics_save: 'Updated analytics',
+  analytics_disconnect: 'Turned off GA4',
   player_delete: 'Deleted a player',
   publish_failed: 'Publish failed',
   freeze: 'Froze a day',

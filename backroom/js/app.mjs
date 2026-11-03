@@ -14,6 +14,7 @@ import team from './views/team.mjs';
 import settings from './views/settings.mjs';
 import activity from './views/activity.mjs';
 import account from './views/account.mjs';
+import tracking from './views/tracking.mjs';
 
 route('/', dashboard);
 route('/calendar', calendar);
@@ -28,6 +29,7 @@ route('/team', team);
 route('/settings', settings);
 route('/activity', activity);
 route('/account', account);
+route('/tracking', tracking);
 
 const OWNER_ONLY = new Set(['/team', '/settings']);
 const ROLE_LABEL = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
@@ -51,6 +53,7 @@ const NAV = [
 ];
 const FOOTER_NAV = [
   { href: '#/activity', label: 'Activity', icon: 'clock', match: (p) => p.startsWith('/activity') },
+  { href: '#/tracking', label: 'Tracking', icon: 'signal', match: (p) => p.startsWith('/tracking') },
   { href: '#/account', label: 'Account', icon: 'user-circle', match: (p) => p.startsWith('/account') },
 ];
 
