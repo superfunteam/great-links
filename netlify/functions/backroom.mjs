@@ -13,6 +13,10 @@ import {
 import {
   norm, linksOf, parOf, normHole, checkChain, checkDay, dayWarnings, checkNod, daysBetween
 } from '../lib/chain.mjs';
+import {
+  checkLogo, checkSponsorUrl, cleanSponsorName, cleanNote, logoUrl, statusOf as placementStatus,
+  beats, pickWinner, winnersByDay, sharedDays, placementsBetween, allPlacements, sponsorEvents, ctrOf, MAX_SPAN
+} from '../lib/sponsors.mjs';
 
 const KNOWN = new Set(PAIRS_TEXT.split('\n').map(l => l.trim()).filter(Boolean));
 const LONG_BY_WEEKDAY = [5, 1, 2, 2, 3, 4, 5];        // Sun..Sat five-word holes per day
@@ -20,8 +24,9 @@ const DEFAULT_ORG = { name: 'Links', accent: '#22A070', sponsorLabel: '' };
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 const READ_OPS = new Set(['auth_logout', 'me', 'account_password', 'dashboard', 'calendar', 'day', 'day_check',
-  'puzzles', 'puzzle_check', 'analytics', 'activity', 'errors']);
-const EDITOR_OPS = new Set(['day_save', 'nod_save', 'puzzle_save', 'puzzle_archive', 'publish']);
+  'puzzles', 'puzzle_check', 'analytics', 'activity', 'errors', 'sponsors', 'sponsorship_report']);
+const EDITOR_OPS = new Set(['day_save', 'nod_save', 'puzzle_save', 'puzzle_archive', 'publish',
+  'sponsor_save', 'sponsor_archive', 'sponsorship_save', 'sponsorship_delete']);
 const OWNER_OPS = new Set(['team', 'team_invite', 'team_update', 'team_remove', 'settings', 'settings_save', 'delete_player']);
 const BUILD_OPS = new Set(['build_data', 'freeze', 'refreeze']);
 
@@ -247,7 +252,7 @@ export default async (req) => {
         const first = month + '-01';
         const next = addDays(first, 40).slice(0, 7) + '-01';
         const last = addDays(next, -1);
-        const [rows, plays, nods, lastPub] = await Promise.all([
+        const [rows, plays, nods, lastPub, placements] = await Promise.all([
           sql`select day::text as date, name, holes, updated_at, updated_by from schedule_days
               where day between ${first}::date and ${last}::date`,
           sql`select play_date::text as date, count(*)::int as n from rounds
@@ -255,7 +260,9 @@ export default async (req) => {
           sql`select day::text as date, count(*)::int as n from hole_nods
               where day between ${first}::date and ${last}::date group by day`,
           lastPublishAt(sql),
+          placementsBetween(sql, first, last),
         ]);
+        const winners = winnersByDay(placements, first, last);
         const rowBy = Object.fromEntries(rows.map(r => [r.date, r]));
         const playsBy = Object.fromEntries(plays.map(r => [r.date, r.n]));
         const nodsBy = Object.fromEntries(nods.map(r => [r.date, r.n]));
@@ -266,6 +273,7 @@ export default async (req) => {
           days.push({ date, name: r?.name || null, status: statusOf(date, today, !!r),
             seeds: holes.map(h => h.seed), lengths: holes.map(h => (h.words || []).length),
             nods: nodsBy[date] || 0, plays: playsBy[date] || 0,
+            sponsor: winners.has(date) ? { name: winners.get(date).sponsor.name, logoUrl: winners.get(date).sponsor.logoUrl } : null,
             unpublished: !!(r && r.updated_by != null && (pub == null || new Date(r.updated_at).getTime() > pub)) });
         }
         return json({ ok: true, month, today, days });
@@ -274,11 +282,13 @@ export default async (req) => {
       case 'day': {
         if (!validDate(body.date)) return bad('That is not a date.');
         const date = body.date;
-        const [rows, nodRows, rounds] = await Promise.all([
+        const [rows, nodRows, rounds, placements] = await Promise.all([
           sql`select name, holes from schedule_days where day = ${date}::date`,
           sql`select hole_idx, icon, text, label, url from hole_nods where day = ${date}::date order by hole_idx`,
           sql`select strokes, par, marks from rounds where play_date = ${date}::date`,
+          placementsBetween(sql, date, date),
         ]);
+        const won = pickWinner(placements, date);
         const row = rows[0];
         const nods = nodRowsToMap(nodRows);
         const holes = (row?.holes || []).map((h, i) => ({
@@ -294,6 +304,8 @@ export default async (req) => {
         return json({ ok: true, date, name: row?.name || null, status: statusOf(date, today, !!row),
           editable: date > today, holes,
           stats: { plays: rounds.length, avgVsPar, perHole },
+          sponsor: won ? { id: won.sponsorId, name: won.sponsor.name, url: won.sponsor.url,
+                           logoUrl: won.sponsor.logoUrl, sponsorshipId: won.id } : null,
           courseKey: holes.length ? courseKey(holes) : null });
       }
 
@@ -389,7 +401,7 @@ export default async (req) => {
         const seed = norm(body.seed), words = body.words.map(norm), links = linksOf(words);
         let id = body.id != null ? Number(body.id) : null;
         if (id != null) {
-          if (!Number.isInteger(id) || id <= 0) return bad('That puzzle does not exist.', 404);
+          if (!Number.isSafeInteger(id) || id <= 0) return bad('That puzzle does not exist.', 404);
           const rows = await sql`
             update drafts set seed = ${seed}, words = ${JSON.stringify(words)}::jsonb,
               links = ${JSON.stringify(links)}::jsonb, status = ${status}, updated_at = now()
@@ -408,7 +420,7 @@ export default async (req) => {
 
       case 'puzzle_archive': {
         const id = Number(body.id);
-        if (!Number.isInteger(id) || id <= 0) return bad('That puzzle does not exist.', 404);
+        if (!Number.isSafeInteger(id) || id <= 0) return bad('That puzzle does not exist.', 404);
         const rows = await sql`update drafts set status = 'archived', updated_at = now()
                                where id = ${id}::bigint returning seed`;
         if (!rows.length) return bad('That puzzle does not exist.', 404);
@@ -486,6 +498,153 @@ export default async (req) => {
         return json({ ok: true, lastPublishAt: at });
       }
 
+      // ── sponsorships ──────────────────────────────────────────────────────
+      // Sold outside the app; here only placement and delivery reporting.
+      case 'sponsors': {
+        const [sponsorRows, placements] = await Promise.all([
+          sql`select id, name, url, logo_v, archived from sponsors order by archived, lower(name), id`,
+          allPlacements(sql),
+        ]);
+        const stats = await placementStats(sql, placements);
+        const counts = new Map();
+        for (const p of placements) {
+          const c = counts.get(p.sponsorId) || { active: 0, upcoming: 0 };
+          const st = placementStatus(p, today);
+          if (st === 'active') c.active++; else if (st === 'upcoming') c.upcoming++;
+          counts.set(p.sponsorId, c);
+        }
+        return json({ ok: true, today,
+          sponsors: sponsorRows.map(s => ({ ...sponsorRow(s),
+            activeCount: counts.get(Number(s.id))?.active || 0, upcomingCount: counts.get(Number(s.id))?.upcoming || 0 })),
+          sponsorships: placements.map(p => placementRow(p, today, stats, placements)) });
+      }
+
+      case 'sponsorship_report': {
+        const id = Number(body.id);
+        if (!Number.isSafeInteger(id) || id <= 0) return bad('That placement does not exist.', 404);
+        const [self] = (await allPlacementById(sql, id));
+        if (!self) return bad('That placement does not exist.', 404);
+        // Reporting resolves with archived sponsors included, so archiving a sponsor
+        // after its campaign never erases what it was delivered.
+        const all = await placementsBetween(sql, self.startDay, self.endDay, { includeArchived: true });
+        const winners = winnersByDay(all, self.startDay, self.endDay, { includeArchived: true });
+        const ev = await sponsorEvents(sql, self.startDay, self.endDay);
+        const days = [];
+        const totals = { views: 0, clicks: 0, ctr: null, days: 0, daysWon: 0 };
+        for (let date = self.startDay; date <= self.endDay; date = addDays(date, 1)) {
+          const won = winners.get(date)?.id === id, e = won ? ev.get(date) : null;
+          const views = e?.views || 0, clicks = e?.clicks || 0;
+          days.push({ date, views, clicks, won, future: date > today });
+          totals.views += views; totals.clicks += clicks; totals.days++; if (won) totals.daysWon++;
+        }
+        totals.ctr = ctrOf(totals.views, totals.clicks);
+        const live = all.filter(p => !p.archived);
+        const stats = new Map([[id, { views: totals.views, clicks: totals.clicks }]]);
+        return json({ ok: true, sponsorship: placementRow(self, today, stats, live), days, totals });
+      }
+
+      case 'sponsor_save': {
+        const name = cleanSponsorName(body.name);
+        if (!name) return bad('Enter the sponsor\'s name.');
+        const url = checkSponsorUrl(body.url);
+        if (url === false) return bad('The link must be a full https:// address, 600 characters at most.');
+        const isNew = body.id == null;
+        const id = isNew ? null : Number(body.id);
+        if (!isNew && (!Number.isSafeInteger(id) || id <= 0)) return bad('That sponsor does not exist.', 404);
+        const hasLogo = body.logo != null && body.logo !== '';
+        let logo = null;
+        if (hasLogo || isNew) {
+          const res = checkLogo(body.logo);
+          if (!res.ok) return bad(res.error, 422);
+          logo = body.logo;
+        }
+        let row;
+        if (isNew) {
+          [row] = await sql`
+            insert into sponsors (name, url, logo, created_by)
+            values (${name}, ${url}, ${logo}, ${me.id}::bigint)
+            returning id, name, url, logo_v, archived`;
+        } else if (logo) {
+          // an unchanged logo keeps its version, so cached copies stay valid
+          [row] = await sql`
+            update sponsors set name = ${name}, url = ${url}, logo = ${logo},
+              logo_v = case when logo = ${logo} then logo_v else logo_v + 1 end, updated_at = now()
+            where id = ${id}::bigint returning id, name, url, logo_v, archived`;
+        } else {
+          [row] = await sql`
+            update sponsors set name = ${name}, url = ${url}, updated_at = now()
+            where id = ${id}::bigint returning id, name, url, logo_v, archived`;
+        }
+        if (!row) return bad('That sponsor does not exist.', 404);
+        await audit(sql, me, isNew ? 'sponsor.create' : 'sponsor.update', `${name} #${Number(row.id)}`,
+          { url, logo: logo ? 'v' + row.logo_v : undefined });
+        return json({ ok: true, sponsor: sponsorRow(row) });
+      }
+
+      case 'sponsor_archive': {
+        const id = Number(body.id);
+        if (!Number.isSafeInteger(id) || id <= 0) return bad('That sponsor does not exist.', 404);
+        const archived = !!body.archived;
+        const [row] = await sql`update sponsors set archived = ${archived},
+                                  archived_at = case when ${archived}::boolean then now() else null end, updated_at = now()
+                                where id = ${id}::bigint returning id, name, url, logo_v, archived`;
+        if (!row) return bad('That sponsor does not exist.', 404);
+        await audit(sql, me, archived ? 'sponsor.archive' : 'sponsor.restore', `${row.name} #${id}`);
+        return json({ ok: true, sponsor: sponsorRow(row) });
+      }
+
+      case 'sponsorship_save': {
+        const sponsorId = Number(body.sponsorId);
+        if (!Number.isSafeInteger(sponsorId) || sponsorId <= 0) return bad('Pick a sponsor.');
+        if (!validDate(body.startDay)) return bad('Pick a start date.');
+        const startDay = body.startDay;
+        const endDay = body.endDay == null || body.endDay === '' ? startDay : body.endDay;
+        if (!validDate(endDay)) return bad('Pick an end date.');
+        if (endDay < startDay) return bad('The end date must be on or after the start date.');
+        if (daysBetween(startDay, endDay) > MAX_SPAN) return bad('A placement can run for a year at most.');
+        const note = cleanNote(body.note);
+        const [sponsor] = await sql`select id, name, archived from sponsors where id = ${sponsorId}::bigint`;
+        if (!sponsor) return bad('That sponsor does not exist.', 404);
+        if (sponsor.archived) return bad('That sponsor is archived. Restore it before placing it.', 409);
+        const isNew = body.id == null;
+        let id = isNew ? null : Number(body.id);
+        if (!isNew && (!Number.isSafeInteger(id) || id <= 0)) return bad('That placement does not exist.', 404);
+        let before = null;
+        if (isNew) {
+          const [row] = await sql`
+            insert into sponsorships (sponsor_id, start_day, end_day, note, created_by)
+            values (${sponsorId}::bigint, ${startDay}::date, ${endDay}::date, ${note}, ${me.id}::bigint)
+            returning id`;
+          id = Number(row.id);
+        } else {
+          const prev = await sql`select sponsor_id, start_day::text as start_day, end_day::text as end_day
+                                 from sponsorships where id = ${id}::bigint`;
+          if (!prev.length) return bad('That placement does not exist.', 404);
+          before = { sponsorId: Number(prev[0].sponsor_id), startDay: prev[0].start_day, endDay: prev[0].end_day };
+          await sql`update sponsorships set sponsor_id = ${sponsorId}::bigint, start_day = ${startDay}::date,
+                      end_day = ${endDay}::date, note = ${note} where id = ${id}::bigint`;
+        }
+        const live = await placementsBetween(sql, startDay, endDay);
+        const self = live.find(p => p.id === id);
+        const warnings = self ? overlapWarnings(self, live) : [];
+        await audit(sql, me, isNew ? 'sponsorship.create' : 'sponsorship.update',
+          `${sponsor.name} ${startDay}${endDay !== startDay ? '..' + endDay : ''}`,
+          { id, sponsorId, startDay, endDay, note, before: before || undefined, overlaps: warnings.length || undefined });
+        return json({ ok: true, id, warnings });
+      }
+
+      case 'sponsorship_delete': {
+        const id = Number(body.id);
+        if (!Number.isSafeInteger(id) || id <= 0) return bad('That placement does not exist.', 404);
+        const [gone] = await sql`
+          delete from sponsorships p using sponsors s
+          where p.id = ${id}::bigint and s.id = p.sponsor_id
+          returning s.name, p.start_day::text as start_day, p.end_day::text as end_day`;
+        if (!gone) return bad('That placement does not exist.', 404);
+        await audit(sql, me, 'sponsorship.delete', `${gone.name} ${gone.start_day}..${gone.end_day}`, { id });
+        return json({ ok: true });
+      }
+
       // ── owner ─────────────────────────────────────────────────────────────
       case 'team': {
         const rows = await sql`select id, email, name, role, last_seen, created_at, disabled from staff order by created_at, id`;
@@ -510,7 +669,7 @@ export default async (req) => {
 
       case 'team_update': {
         const id = Number(body.id);
-        if (!Number.isInteger(id) || id <= 0) return bad('That member does not exist.', 404);
+        if (!Number.isSafeInteger(id) || id <= 0) return bad('That member does not exist.', 404);
         const [target] = await sql`select id, email, role, disabled from staff where id = ${id}::bigint`;
         if (!target) return bad('That member does not exist.', 404);
         const role = body.role !== undefined ? body.role : target.role;
@@ -542,7 +701,7 @@ export default async (req) => {
 
       case 'team_remove': {
         const id = Number(body.id);
-        if (!Number.isInteger(id) || id <= 0) return bad('That member does not exist.', 404);
+        if (!Number.isSafeInteger(id) || id <= 0) return bad('That member does not exist.', 404);
         if (id === me.id) return bad('You cannot remove yourself.', 409);
         const [target] = await sql`select id, email, role, disabled from staff where id = ${id}::bigint`;
         if (!target) return bad('That member does not exist.', 404);
@@ -604,6 +763,55 @@ export default async (req) => {
 function auditRow(r) {
   return { id: Number(r.id), at: r.at, actor: r.actor, action: r.action, target: r.target, detail: r.detail };
 }
+function sponsorRow(r) {
+  return { id: Number(r.id), name: r.name, url: r.url ?? null, logoUrl: logoUrl(r.id, r.logo_v), archived: !!r.archived };
+}
+
+async function allPlacementById(sql, id) {
+  const rows = await sql`select start_day::text as s, end_day::text as e from sponsorships where id = ${id}::bigint`;
+  if (!rows.length) return [];
+  const list = await placementsBetween(sql, rows[0].s, rows[0].e, { includeArchived: true });
+  return list.filter(p => p.id === id);
+}
+
+/** Delivered impressions and clicks per placement: each day's events go to that day's winner. */
+async function placementStats(sql, placements) {
+  const out = new Map();
+  if (!placements.length) return out;
+  let from = placements[0].startDay, to = placements[0].endDay;
+  for (const p of placements) { if (p.startDay < from) from = p.startDay; if (p.endDay > to) to = p.endDay; }
+  const ev = await sponsorEvents(sql, from, to);
+  const winners = winnersByDay(placements, from, to, { includeArchived: true });
+  for (const [date, e] of ev) {
+    const w = winners.get(date); if (!w) continue;
+    const s = out.get(w.id) || { views: 0, clicks: 0 };
+    s.views += e.views; s.clicks += e.clicks; out.set(w.id, s);
+  }
+  return out;
+}
+
+function placementRow(p, today, stats, others) {
+  const s = stats.get(p.id) || { views: 0, clicks: 0 };
+  const overlaps = p.archived ? [] : others
+    .filter(o => o.id !== p.id && !o.archived && sharedDays(p, o) > 0).map(o => o.id);
+  return { id: p.id, sponsorId: p.sponsorId, sponsorName: p.sponsor.name, logoUrl: p.sponsor.logoUrl,
+           archived: p.archived, startDay: p.startDay, endDay: p.endDay, days: daysBetween(p.startDay, p.endDay) + 1,
+           note: p.note, status: placementStatus(p, today), views: s.views, clicks: s.clicks,
+           ctr: ctrOf(s.views, s.clicks), overlaps };
+}
+
+/** Soft warnings for a just-saved placement: who it overlaps and who wins the shared days. */
+function overlapWarnings(self, live) {
+  return live.filter(o => o.id !== self.id && sharedDays(self, o) > 0).map(o => {
+    const shared = sharedDays(self, o), wins = beats(self, o);
+    const range = o.startDay === o.endDay ? o.startDay : `${o.startDay} to ${o.endDay}`;
+    return { id: o.id, sponsorName: o.sponsor.name, startDay: o.startDay, endDay: o.endDay, sharedDays: shared,
+             winner: wins ? 'this' : 'other',
+             msg: `Overlaps ${o.sponsor.name} (${range}) on ${shared} day${shared === 1 ? '' : 's'}. ` +
+                  (wins ? 'This placement shows on those days.' : `${o.sponsor.name} shows on those days.`) };
+  });
+}
+
 function memberRow(r) {
   return { id: Number(r.id), email: r.email, name: r.name, role: r.role,
            lastSeen: r.last_seen, createdAt: r.created_at, disabled: !!r.disabled };

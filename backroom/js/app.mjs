@@ -9,6 +9,7 @@ import calendar from './views/calendar.mjs';
 import day from './views/day.mjs';
 import puzzles from './views/puzzles.mjs';
 import analytics from './views/analytics.mjs';
+import sponsors from './views/sponsors.mjs';
 import team from './views/team.mjs';
 import settings from './views/settings.mjs';
 import activity from './views/activity.mjs';
@@ -22,6 +23,7 @@ route('/puzzles', puzzles);
 route('/puzzles/new', puzzles);
 route('/puzzles/:id', puzzles);
 route('/analytics', analytics);
+route('/sponsors', sponsors);
 route('/team', team);
 route('/settings', settings);
 route('/activity', activity);
@@ -43,6 +45,7 @@ const NAV = [
   { href: '#/calendar', label: 'Calendar', icon: 'calendar-days', match: (p) => p.startsWith('/calendar') || p.startsWith('/day/') },
   { href: '#/puzzles', label: 'Puzzles', icon: 'puzzle-piece', match: (p) => p.startsWith('/puzzles') },
   { href: '#/analytics', label: 'Analytics', icon: 'chart-bar', match: (p) => p.startsWith('/analytics') },
+  { href: '#/sponsors', label: 'Sponsors', icon: 'megaphone', match: (p) => p.startsWith('/sponsors') },
   { href: '#/team', label: 'Team', icon: 'users', owner: true, match: (p) => p.startsWith('/team') },
   { href: '#/settings', label: 'Settings', icon: 'cog-6-tooth', owner: true, match: (p) => p.startsWith('/settings') },
 ];

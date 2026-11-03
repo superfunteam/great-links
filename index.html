@@ -491,6 +491,18 @@ body.playing .tabs{display:none}
 .nod-b span{color:var(--muted);font-weight:600}
 .demo-flag{background:var(--ink) !important}
 
+/* ─────────────────────────────  sponsor  ───────────────────────────── */
+/* a quiet credit under today's card; the slot is empty until a sponsor loads */
+.sponsor{
+  display:flex;align-items:center;justify-content:center;gap:9px;
+  width:fit-content;max-width:100%;margin:12px auto 0;padding:4px 8px;
+  font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);font-weight:700;text-decoration:none
+}
+.sponsor img{display:block;flex:none;width:auto;height:auto;max-height:22px;max-width:120px;object-fit:contain}
+a.sponsor{transition:color .16s}
+a.sponsor:hover{color:var(--ink-soft)}
+a.sponsor:active{transform:scale(.97)}
+
 /* ─────────────────────────────  streak  ───────────────────────────── */
 .streak{
   display:flex;align-items:center;gap:10px;
@@ -1690,7 +1702,9 @@ function renderToday(){
         </div>`
       : `<button class="btn big" id="t-play">Play today's round</button>` }
     </div>
+    <div id="t-sponsor" data-day="${d.date}"></div>
     ${streakHTML()}`;
+  showSponsor(d.date);
 
   if(r){
     $('#t-replay').onclick = ()=>{ Snd.boot(); Snd.blip(); startCourse(i, true); };
@@ -1700,6 +1714,44 @@ function renderToday(){
   }
   showIntro();
   renderPast();
+}
+
+/* A newsroom may sell sponsorship of a day's puzzle; the backroom places the
+   logo. One fetch per date per page load, 4s timeout, and any failure means
+   no line at all. An impression counts once per date per device, on load. */
+const SPONSORS = {};
+function sponsorOf(date){
+  if(!SPONSORS[date]){
+    const ctrl = new AbortController(); setTimeout(() => ctrl.abort(), 4000);
+    SPONSORS[date] = fetch('/api/sponsor?day=' + encodeURIComponent(date), { signal: ctrl.signal })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => data && data.sponsor || null)
+      .catch(() => { delete SPONSORS[date]; return null; });
+  }
+  return SPONSORS[date];
+}
+function showSponsor(date){
+  sponsorOf(date).then(s => {
+    const slot = $('#t-sponsor');
+    if(!s || !slot || slot.dataset.day !== date) return;
+    const logo = String(s.logoUrl || ''), url = String(s.url || '');
+    if(!logo.startsWith('/api/sponsor-logo?')) return;
+    const inner = `<span>Sponsored by</span><img src="${esc(logo)}" alt="${esc(s.name)}" decoding="async">`;
+    slot.innerHTML = /^https:\/\//.test(url)
+      ? `<a class="sponsor" href="${esc(url)}" target="_blank" rel="sponsored noopener">${inner}</a>`
+      : `<span class="sponsor">${inner}</span>`;
+    const img = slot.querySelector('img');
+    img.onerror = () => { slot.innerHTML = ''; };
+    img.onload = () => {
+      try{
+        if(localStorage.getItem('links.sponsorSeen') === date) return;
+        localStorage.setItem('links.sponsorSeen', date);
+      }catch(e){ return; }
+      NET.ping('sponsor_view', date);
+    };
+    const a = slot.querySelector('a');
+    if(a) a.addEventListener('click', () => NET.ping('sponsor_click', date));
+  });
 }
 
 function renderPast(){

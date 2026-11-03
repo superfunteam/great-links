@@ -67,6 +67,18 @@ const counters = (d) => {
   return items.length ? items : null;
 };
 
+// Tiny sponsor marker: the logo (14px tall at most), or the name when there is no logo.
+const sponsorMark = (d) => {
+  const sp = d.sponsor;
+  if (!sp) return null;
+  return h('span', { class: 'flex min-w-0 items-center', title: `Sponsored by ${sp.name}` },
+    sp.logoUrl
+      // on a white tile like everywhere else in the Backroom, so dark and light marks both read
+      ? h('span', { class: 'flex h-3.5 shrink-0 items-center rounded-sm bg-white px-0.5 outline-1 -outline-offset-1 outline-zinc-950/10 dark:outline-white/10' },
+          h('img', { src: sp.logoUrl, alt: '', loading: 'lazy', class: 'max-h-2.5 max-w-12 object-contain' }))
+      : h('span', { class: 'max-w-20 truncate' }, sp.name));
+};
+
 const courseName = (d) => d.name
   ? h('span', { class: 'truncate font-medium text-zinc-950 dark:text-white' }, d.name)
   : h('span', { class: 'truncate text-zinc-500 dark:text-zinc-400' }, d.status === 'auto' ? 'Not planned' : 'No course');
@@ -77,6 +89,7 @@ const dayLabel = (d, today) => [
   d.name || null,
   d.status === 'auto' ? 'auto-fills on publish' : (STATUS[d.status]?.label || null),
   d.unpublished ? 'edited since the last publish' : null,
+  d.sponsor ? `sponsored by ${d.sponsor.name}` : null,
 ].filter(Boolean).join(', ');
 
 // ── md+: month grid ──────────────────────────────────────────────────────────
@@ -104,7 +117,7 @@ const gridCell = (d, today) => {
       h('span', { class: 'min-w-0' }, statusBadge(d.status))),
     h('span', { class: 'flex min-w-0' }, courseName(d)),
     h('span', { class: 'block text-sm/5' }, seedChips(d.seeds))),
-    h('span', { class: 'flex flex-wrap items-center gap-x-2.5 text-zinc-500 dark:text-zinc-400', 'aria-hidden': 'true' }, counters(d)));
+    h('span', { class: 'flex flex-wrap items-center gap-x-2.5 text-zinc-500 dark:text-zinc-400', 'aria-hidden': 'true' }, counters(d), sponsorMark(d)));
 };
 
 const monthGrid = (days, today) => {
@@ -143,7 +156,7 @@ const agendaRow = (d, today) => {
       h('div', { class: 'grid min-w-0 flex-1 gap-y-1.5', 'aria-hidden': 'true' },
         h('div', { class: 'flex min-w-0 items-center gap-x-2 text-base/6' }, courseName(d), d.unpublished ? editedDot() : null),
         h('div', { class: 'text-base/6 sm:text-sm/5' }, seedChips(d.seeds)),
-        h('div', { class: 'flex flex-wrap items-center gap-x-3 text-base/6 text-zinc-500 dark:text-zinc-400' }, counters(d))),
+        h('div', { class: 'flex flex-wrap items-center gap-x-3 text-base/6 text-zinc-500 dark:text-zinc-400' }, counters(d), sponsorMark(d))),
       h('div', { class: 'shrink-0', 'aria-hidden': 'true' }, statusBadge(d.status, { long: d.status === 'auto' }))));
 };
 

@@ -70,6 +70,10 @@ export default async function view({ params, navigate, canEdit }) {
       ? 'Nothing is scheduled for this day yet.'
       : `${d.name || 'Untitled course'} · ${origHoles.length} holes${plays ? ` · ${fmt.num(plays)} ${plays === 1 ? 'round' : 'rounds'} played` : ''}.`,
     actions: [
+      d.sponsor ? h('a', {
+        href: '#/sponsors', title: 'Open Sponsors',
+        class: 'inline-flex max-w-56 items-center rounded-md bg-zinc-600/10 px-1.5 py-0.5 text-sm/5 font-medium whitespace-nowrap text-zinc-700 hover:bg-zinc-600/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 sm:text-xs/5 dark:bg-white/5 dark:text-zinc-400 dark:hover:bg-white/10',
+      }, h('span', { class: 'truncate' }, `Sponsored by ${d.sponsor.name}`)) : null,
       badge({ label: st.label, tone: st.tone }),
       h('div', { class: 'flex items-center gap-x-1' },
         button({ icon: 'chevron-left', variant: 'ghost', 'aria-label': 'Previous day', title: 'Previous day', onClick: () => go(`/day/${addDays(date, -1)}`) }),
