@@ -187,7 +187,9 @@ body.playing .flight{display:none}
   font-family:"Google Sans Flex",sans-serif; font-weight:1000;
   font-size:clamp(58px,17vw,86px); letter-spacing:-.05em; line-height:.92;
 }
-.wordmark span{display:inline-block;animation:drop .5s var(--spring) backwards}
+.wordmark{flex-direction:column;align-items:center}
+.wordmark .wm-row{display:flex;justify-content:center;width:100%;animation:none}
+.wordmark .wm-row span{display:inline-block;animation:drop .5s var(--spring) backwards}
 .tagline{margin-top:12px;color:var(--muted);font-size:15.5px;font-weight:500}
 @keyframes drop{from{opacity:0;transform:translateY(-22px) rotate(-7deg)}to{opacity:1;transform:none}}
 
@@ -1748,7 +1750,7 @@ const holeResult = d => d <= -3 ? 'albatross' : d === -2 ? 'eagle' : d === -1 ? 
 /* ═══════════════════════════════════════════════════════════════
    TODAY · CLUB · YOU
    ═══════════════════════════════════════════════════════════════ */
-$('#wordmark').innerHTML = [...'LINKS'].map((c,i)=>`<span style="animation-delay:${i*60}ms">${c}</span>`).join('');
+$('#wordmark').innerHTML = ['GREAT','LINKS'].map((w,r)=>`<span class="wm-row">${[...w].map((c,i)=>`<span style="animation-delay:${(r*5+i)*60}ms">${c}</span>`).join('')}</span>`).join('');
 
 // counted from the shipped payload, so the line can't drift from the content
 {
@@ -3340,7 +3342,7 @@ function shareText(c, r){
   const rows = c.holes.map((h,i)=>
     `${(r.marks[i]||[]).map(MARK).join('')} ${h.seed}`);
   return [
-    `LINKS ⛳ ${c.name}`,
+    `GREAT LINKS ⛳ ${c.name}`,
     `${CROWN(d)} ${total} stroke${total===1?'':'s'} · ${relTxt}`,
     '',
     ...rows,
