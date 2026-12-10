@@ -1,6 +1,6 @@
 {
-  "name": "Links",
-  "short_name": "Links",
+  "name": "Great Links",
+  "short_name": "Great Links",
   "description": "Every word links to the next. Play the chain, count your strokes.",
   "start_url": "/",
   "scope": "/",

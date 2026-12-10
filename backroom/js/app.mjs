@@ -81,7 +81,7 @@ const syncNav = (path) => {
 };
 
 const wordmark = () => h('a', { href: '#/', 'aria-label': 'Dashboard', class: 'flex min-w-0 items-baseline gap-x-1.5 rounded-md text-base/7 tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600' },
-  h('span', { class: 'font-semibold text-zinc-950 dark:text-white' }, 'Links'),
+  h('span', { class: 'font-semibold text-zinc-950 dark:text-white' }, 'Great Links'),
   h('span', { class: 'font-medium text-zinc-500 dark:text-zinc-400' }, 'Backroom'));
 
 const signOut = async () => {

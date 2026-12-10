@@ -492,7 +492,7 @@ const summaryText = (p, totals, today) => {
   const views = totals.views || 0, clicks = totals.clicks || 0;
   const ctr = ctrOf(clicks, views);
   const lines = [
-    `${p.sponsorName} — Links sponsorship`,
+    `${p.sponsorName} — Great Links sponsorship`,
     `${fmtRange(p.startDay, p.endDay)} (${plural(daysOf(p), 'day')})`,
     `Impressions: ${fmt.num(views)} · Clicks: ${fmt.num(clicks)} · CTR ${ctr == null ? '—' : fmt.pct(ctr, 1)}`,
   ];

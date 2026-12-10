@@ -1,4 +1,4 @@
-// Shared helpers for the Links API. Lives outside netlify/functions so Netlify
+// Shared helpers for the Great Links API. Lives outside netlify/functions so Netlify
 // doesn't try to publish it as an endpoint of its own.
 import { getDatabase } from '@netlify/database';
 

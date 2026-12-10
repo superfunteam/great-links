@@ -57,7 +57,7 @@ let writeFreeze = null;            // async (newDays) => how many were saved
 let dbStatus = 'repo-only';
 const frozen = new Map();          // date -> {name, holes}
 const DB_URL = process.env.NETLIFY_DB_URL || process.env.NETLIFY_DATABASE_URL || null;
-const SITE = process.env.URL || 'https://links.superfun.games';
+const SITE = process.env.URL || 'https://great-links.superfun.games';
 const BR_KEY = process.env.BACKROOM_KEY || null;   // no fallback: unset means skip the API tier
 
 const absorb = (draftRows, frozenRows) => {

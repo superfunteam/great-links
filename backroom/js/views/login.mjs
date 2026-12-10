@@ -11,7 +11,7 @@ const frame = (...children) =>
 
 const heading = (title, body) => h('div', { class: 'grid gap-y-2' },
   h('p', { class: 'flex items-baseline gap-x-1.5 text-base/7 tracking-tight' },
-    h('span', { class: 'font-semibold text-zinc-950 dark:text-white' }, 'Links'),
+    h('span', { class: 'font-semibold text-zinc-950 dark:text-white' }, 'Great Links'),
     h('span', { class: 'font-medium text-zinc-500 dark:text-zinc-400' }, 'Backroom')),
   h('h1', { class: 'text-2xl font-semibold tracking-tight text-balance text-zinc-950 dark:text-white' }, title),
   body ? h('p', { class: 'text-base/6 text-pretty text-zinc-500 sm:text-sm/6 dark:text-zinc-400' }, body) : null);
@@ -75,7 +75,7 @@ const setupForm = (onSignedIn) => {
     pwField,
     err,
     submit);
-  return frame(heading('Set up Links Backroom', 'Create the owner account. You can invite editors and viewers once you are in.'), form);
+  return frame(heading('Set up Great Links Backroom', 'Create the owner account. You can invite editors and viewers once you are in.'), form);
 };
 
 export default async function view({ onSignedIn } = {}) {

@@ -171,7 +171,7 @@ const KEY_EVENTS = ['level_end', 'share', 'join_group', 'select_promotion'];
 const codeList = (items) => h('span', {}, items.map((x, i) => [i ? ', ' : '', code(x)]));
 
 const STEPS = [
-  { title: 'Create a GA4 property', body: ['In Google Analytics, create a property for the game, then add a Web data stream for ', code('links.superfun.games'), '.'] },
+  { title: 'Create a GA4 property', body: ['In Google Analytics, create a property for the game, then add a Web data stream for ', code('great-links.superfun.games'), '.'] },
   { title: 'Copy the Measurement ID', body: ['Open the stream and copy its Measurement ID. It looks like ', code('G-XXXXXXXXXX'), '.'] },
   { title: 'Paste it into the Backroom', body: ['The owner pastes it in ', h('a', { href: '#/settings', class: LINK }, 'Settings'), ', under Analytics, and saves. Players pick it up within five minutes. No publish is needed.'] },
   { title: 'Watch events arrive', body: ['Turn on Debug mode in the same section, then open Admin, then DebugView in GA4. Play a hole in the game and the events show up within a few seconds.'] },

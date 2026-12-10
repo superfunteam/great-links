@@ -7,10 +7,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Links">
-<title>Links — a word chain game</title>
+<meta name="apple-mobile-web-app-title" content="Great Links">
+<title>Great Links — a word chain game</title>
 <meta name="description" content="Every word links to the next. Play the chain, count your strokes.">
-<link rel="canonical" href="https://links.superfun.games/">
+<link rel="canonical" href="https://great-links.superfun.games/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preload" href="favicon.png" as="image" type="image/png">
@@ -19,20 +19,20 @@
 <link rel="apple-touch-icon" href="favicon.png">
 <link rel="manifest" href="site.webmanifest">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://links.superfun.games/">
-<meta property="og:site_name" content="Links">
-<meta property="og:title" content="Links — a word chain game">
+<meta property="og:url" content="https://great-links.superfun.games/">
+<meta property="og:site_name" content="Great Links">
+<meta property="og:title" content="Great Links — a word chain game">
 <meta property="og:description" content="Every word links to the next. Play the chain, count your strokes.">
-<meta property="og:image" content="https://links.superfun.games/ogimage.png">
+<meta property="og:image" content="https://great-links.superfun.games/ogimage.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Links, a word chain golf game">
+<meta property="og:image:alt" content="Great Links, a word chain golf game">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Links — a word chain game">
+<meta name="twitter:title" content="Great Links — a word chain game">
 <meta name="twitter:description" content="Every word links to the next. Play the chain, count your strokes.">
-<meta name="twitter:image" content="https://links.superfun.games/ogimage.png">
-<meta name="twitter:image:alt" content="Links, a word chain golf game">
+<meta name="twitter:image" content="https://great-links.superfun.games/ogimage.png">
+<meta name="twitter:image:alt" content="Great Links, a word chain golf game">
 <style>
 /* ─────────────────────────────  tokens  ───────────────────────────── */
 :root{
@@ -1163,7 +1163,7 @@ body.locked{position:fixed;left:0;right:0;width:100%;overflow:hidden}
 
     <p class="thanks">
       <svg class="thanks-i" viewBox="0 0 100 100" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="m36.559 47.398c1.5195-0.61719 2.5078-2.0977 2.4922-3.7383-0.023437-1.3086-0.68359-2.5234-1.7695-3.2539s-2.4609-0.87891-3.6797-0.40625c-1.5898 0.61328-3.125 1.3438-4.6016 2.1914-7 4.0781-11 10.199-11 16.809s4 12.73 11 16.809c6.4336 3.5234 13.668 5.3125 21 5.1914 7.332 0.12109 14.566-1.668 21-5.1914 7-4.0781 11-10.199 11-16.809 0-1.9922-0.36719-3.9688-1.0781-5.8281-0.33594-1.0508-1.082-1.9141-2.0742-2.3906-0.98828-0.48047-2.1289-0.53125-3.1562-0.14062s-1.8516 1.1836-2.2734 2.1992c-0.42578 1.0117-0.41406 2.1562 0.03125 3.1602 0.36328 0.95703 0.55078 1.9766 0.55078 3 0 6.7305-8.1484 12.352-19 13.691v-20.691l19.578-9.8594c2.7109-1.3555 4.4219-4.125 4.4219-7.1562 0-3.0273-1.7109-5.8008-4.4219-7.1562l-16-8c-2.4805-1.2422-5.4297-1.1055-7.7891 0.35547-2.3594 1.4609-3.793 4.0391-3.7891 6.8164v45.891c-11.84-0.89062-21-6.75-21-13.891 0-4.8281 4.1914-9.0781 10.559-11.602zm18.441-20.398 16 8-16 8z"/></svg>
-      <span>Special thanks to the Ivey family for helping play test Links! <b id="puzzle-count">Now with 155 puzzles!</b></span>
+      <span>Thanks for playing Great Links! <b id="puzzle-count">Now with 155 puzzles!</b></span>
     </p>
 
     <h2 class="sec-h" id="past-h">Past rounds</h2>
@@ -1172,7 +1172,7 @@ body.locked{position:fixed;left:0;right:0;width:100%;overflow:hidden}
 
   <!-- ══════════════ CLUB ══════════════ -->
   <section id="s-club" class="screen tabbed">
-    <div class="hero sm"><h1 class="scr-t flex">Links Club</h1>
+    <div class="hero sm"><h1 class="scr-t flex">Great Links Club</h1>
       <p class="tagline">Play alongside your friends.</p></div>
     <div id="club-body"></div>
   </section>
@@ -2173,20 +2173,20 @@ $('#sheet-day').addEventListener('click', e=>{ if(e.target.id==='sheet-day') $('
 /* Ten ways to hand a friend your code. Every one carries the code in words
    AND as a link, so the recipient can just tap it and land in the club. */
 const INVITES = [
-  "I'm playing Links, a daily word puzzle scored like golf. My friend code is {C} — tap to join my club: {U}",
-  "Five holes, one coffee, every morning. Play Links with me — my code is {C}. {U}",
-  "I need somebody to beat at Links. Code {C} gets you into my club: {U}",
-  "New daily habit: Links. Word chains, golf scoring, five minutes. Join me with code {C} — {U}",
-  "You do the crossword, I do Links. Come see whose morning puzzle is better. Code {C}: {U}",
-  "My club has an open spot with your name on it. Links, code {C} — {U}",
-  "Fair warning: I've been practicing. Join my Links club with code {C} and catch up: {U}",
-  "It's like Wordle went golfing. Play Links with me — code {C}. {U}",
-  "One tap and we're on the same scorecard every day. Links code {C}: {U}",
-  "Grandma-approved, coffee-compatible, five holes a day. Join my Links club: code {C} — {U}"
+  "I'm playing Great Links, a daily word puzzle scored like golf. My friend code is {C} — tap to join my club: {U}",
+  "Five holes, one coffee, every morning. Play Great Links with me — my code is {C}. {U}",
+  "I need somebody to beat at Great Links. Code {C} gets you into my club: {U}",
+  "New daily habit: Great Links. Word chains, golf scoring, five minutes. Join me with code {C} — {U}",
+  "You do the crossword, I do Great Links. Come see whose morning puzzle is better. Code {C}: {U}",
+  "My club has an open spot with your name on it. Great Links, code {C} — {U}",
+  "Fair warning: I've been practicing. Join my Great Links club with code {C} and catch up: {U}",
+  "It's like Wordle went golfing. Play Great Links with me — code {C}. {U}",
+  "One tap and we're on the same scorecard every day. Great Links code {C}: {U}",
+  "Grandma-approved, coffee-compatible, five holes a day. Join my Great Links club: code {C} — {U}"
 ];
 const inviteMsg = () => {
   const t = INVITES[Math.floor(Math.random() * INVITES.length)];
-  return t.replaceAll('{C}', ME.code).replaceAll('{U}', 'https://links.superfun.games/' + ME.code);
+  return t.replaceAll('{C}', ME.code).replaceAll('{U}', 'https://great-links.superfun.games/' + ME.code);
 };
 
 const COPY_SVG  = `<svg viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M360-240q-33 0-56.5-23.5T280-320v-480q0-33 23.5-56.5T360-880h360q33 0 56.5 23.5T800-800v480q0 33-23.5 56.5T720-240H360Zm0-80h360v-480H360v480ZM200-80q-33 0-56.5-23.5T120-160v-560h80v560h440v80H200Zm160-240v-480 480Z"/></svg>`;
@@ -2209,7 +2209,7 @@ function showFail(el2, res, op, fallback){
   chip.textContent = ref ? 'copy report · ' + ref : 'copy report';
   chip.onclick = async e => {
     e.stopPropagation();
-    const report = ['Links error report',
+    const report = ['Great Links error report',
       'ref: ' + (ref || 'none'), 'op: ' + op, 'status: ' + res.status,
       'error: ' + ((res.data && res.data.error) || (res.timedOut ? 'timeout' : res.offline ? 'offline' : 'unknown')),
       'code: ' + (ME.code || 'none'), 'at: ' + new Date().toISOString(),
@@ -2270,16 +2270,16 @@ $('#me-save').onclick = async ()=>{
 
 /* ── Club ── */
 const NUDGES = [
-  "Today's course is done and I'm still standing. Your turn whenever you're ready: https://links.superfun.games",
-  "Five holes, no walking required. I'll be waiting at the clubhouse: https://links.superfun.games",
-  "I played today's round. The leaderboard looks a little lonely without you: https://links.superfun.games",
-  "Fair warning, hole 3 nearly got me. See if it treats you kinder: https://links.superfun.games",
-  "Posted my score for the day. No pressure. Well, a little pressure: https://links.superfun.games",
-  "Done in under ten minutes with my coffee. You have no excuse: https://links.superfun.games",
-  "I found today's words. Now I need someone to complain to about them: https://links.superfun.games",
-  "Round's in the books. Come find out if you can beat it: https://links.superfun.games",
-  "New course up today and it's a good one. Give it a go: https://links.superfun.games",
-  "Played mine, thought of you. Five holes, then brag to me ⛳ https://links.superfun.games"
+  "Today's course is done and I'm still standing. Your turn whenever you're ready: https://great-links.superfun.games",
+  "Five holes, no walking required. I'll be waiting at the clubhouse: https://great-links.superfun.games",
+  "I played today's round. The leaderboard looks a little lonely without you: https://great-links.superfun.games",
+  "Fair warning, hole 3 nearly got me. See if it treats you kinder: https://great-links.superfun.games",
+  "Posted my score for the day. No pressure. Well, a little pressure: https://great-links.superfun.games",
+  "Done in under ten minutes with my coffee. You have no excuse: https://great-links.superfun.games",
+  "I found today's words. Now I need someone to complain to about them: https://great-links.superfun.games",
+  "Round's in the books. Come find out if you can beat it: https://great-links.superfun.games",
+  "New course up today and it's a good one. Give it a go: https://great-links.superfun.games",
+  "Played mine, thought of you. Five holes, then brag to me ⛳ https://great-links.superfun.games"
 ];
 
 // Opens the phone's SMS composer with a message ready; the sender picks who
@@ -2527,7 +2527,7 @@ function renderYou(){
     <div class="paper">
       <div class="sp-head">
         <span>Player's Scorecard</span>
-        <span>Links Club</span>
+        <span>Great Links Club</span>
       </div>
 
       <div class="sp-name">
@@ -3106,7 +3106,7 @@ async function toggleRemind(row){
   const iosTab = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches;
   if(!pushReady()){
     note.textContent = iosTab
-      ? 'On iPhone: first add Links to your Home Screen (Share → Add to Home Screen), then turn this on from there.'
+      ? 'On iPhone: first add Great Links to your Home Screen (Share → Add to Home Screen), then turn this on from there.'
       : 'This browser cannot show notifications.';
     Snd.bonk(); return;
   }
@@ -3180,7 +3180,7 @@ $('#sheet-set').addEventListener('click', e=>{ if(e.target.id==='sheet-set'){ $(
         <p class="ht-p">Master mode hides how many letters are in each word \u2014 no counting the blanks, just you and the chain.</p>
         <p class="ht-p">Flip it on in Settings when you\u2019re feeling brave.</p>` },
     { k:'The whole point', t:'Play it with your people', b: () => clubIcon + `
-        <p class="ht-p"><b>Links is a club game.</b> Share your code with friends and family and every day becomes a tiny tournament \u2014 one shared scorecard, crowns for the day\u2019s winner, bragging rights at dinner.</p>
+        <p class="ht-p"><b>Great Links is a club game.</b> Share your code with friends and family and every day becomes a tiny tournament \u2014 one shared scorecard, crowns for the day\u2019s winner, bragging rights at dinner.</p>
         <p class="ht-p">Playing alone is fine. <b>Playing in a club is the game.</b> Go add somebody \u2014 right now.</p>`, cta:true },
   ];
 
@@ -3345,7 +3345,7 @@ function shareText(c, r){
     '',
     ...rows,
     '',
-    'https://links.superfun.games'
+    'https://great-links.superfun.games'
   ].join('\n');
 }
 
@@ -3378,7 +3378,7 @@ $('#share-copy').onclick = async ()=>{
 
 $('#share-native').onclick = async ()=>{
   signal('share_card', shareCtx?.c?.date, 'share', { method: 'native', content_type: 'scorecard', item_id: shareCtx?.c?.date });
-  try{ await navigator.share({ title:'Links', text: shareText(shareCtx.c, shareCtx.r) }); Snd.blip(); }
+  try{ await navigator.share({ title:'Great Links', text: shareText(shareCtx.c, shareCtx.r) }); Snd.blip(); }
   catch(err){ /* user dismissed the share sheet */ }
 };
 

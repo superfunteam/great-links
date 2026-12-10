@@ -35,7 +35,7 @@ export default async function view({ me }) {
   } }, fCurrent, fNext, fConfirm, h('div', {}, save));
 
   return h('div', { class: 'grid gap-y-10' },
-    pageHeader({ title: 'Account', description: 'Your sign-in details for Links Backroom.' }),
+    pageHeader({ title: 'Account', description: 'Your sign-in details for Great Links Backroom.' }),
     section({ title: 'Profile', description: 'Ask your team owner to change your name, email or role.' },
       descriptionList([
         ['Name', me?.name],

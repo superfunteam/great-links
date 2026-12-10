@@ -20,7 +20,7 @@ import {
 
 const KNOWN = new Set(PAIRS_TEXT.split('\n').map(l => l.trim()).filter(Boolean));
 const LONG_BY_WEEKDAY = [5, 1, 2, 2, 3, 4, 5];        // Sun..Sat five-word holes per day
-const DEFAULT_ORG = { name: 'Links', accent: '#22A070', sponsorLabel: '' };
+const DEFAULT_ORG = { name: 'Great Links', accent: '#22A070', sponsorLabel: '' };
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 const READ_OPS = new Set(['auth_logout', 'me', 'account_password', 'dashboard', 'calendar', 'day', 'day_check',

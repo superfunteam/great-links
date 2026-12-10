@@ -5,10 +5,10 @@
 const CODE_RE = /^[A-HJ-NP-Z2-9]{4}$/;
 
 export const inviteHTML = (html, code, origin) => {
-  const title = `Join my Links club — code ${code}`;
+  const title = `Join my Great Links club — code ${code}`;
   const desc = `Daily word-chain golf with your friends. Tap to join my club with code ${code}.`;
   const img = `${origin}/og/${code}`;
-  const alt = `An invite to a Links club, code ${code}`;
+  const alt = `An invite to a Great Links club, code ${code}`;
   return html
     .replace(/(property="og:url" content=")[^"]*(")/, `$1${origin}/${code}$2`)
     .replace(/(property="og:title" content=")[^"]*(")/, `$1${title}$2`)

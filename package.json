@@ -1,7 +1,7 @@
 {
-  "name": "links",
+  "name": "great-links",
   "version": "1.0.0",
-  "description": "Links — a daily word-chain golf game",
+  "description": "Great Links — a daily word-chain golf game",
   "scripts": {
     "build": "node build.mjs && node tools/stage.mjs",
     "dev": "netlify dev",

@@ -23,7 +23,7 @@
   to = "/.netlify/functions/og?code=:code"
   status = 200
 
-# Join links: links.superfun.games/AB12 opens the app with the code prefilled,
+# Join links: great-links.superfun.games/AB12 opens the app with the code prefilled,
 # and the invite function swaps the OG tags so the link unfurls personally.
 # Non-forced, so real files (/backroom, assets) are still served first.
 [[redirects]]

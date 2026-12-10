@@ -1,4 +1,4 @@
-# Links
+# Great Links
 
 Hit the links!
 
@@ -95,7 +95,7 @@ netlify dev
 
 ## The backroom
 
-`links.superfun.games/backroom` is the admin ("Links Backroom"). There is no shared password:
+`great-links.superfun.games/backroom` is the admin ("Great Links Backroom"). There is no shared password:
 the first visit runs owner setup, which asks for the `BACKROOM_KEY` environment variable (there
 is no default; with it unset, setup refuses). After that everyone signs in with a named staff
 account (owner, editor or viewer) that an owner invites from **Team**; every change lands in the

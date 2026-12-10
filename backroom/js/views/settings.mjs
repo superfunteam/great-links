@@ -55,7 +55,7 @@ export default async function view({ me }) {
 
   // ── Embed ──────────────────────────────────────────────────────────────────
   const gameUrl = `${location.origin}/`;
-  const snippet = `<iframe src="${gameUrl}" title="${(org.name ? `${org.name} Links` : 'Links').replace(/"/g, '&quot;')}" width="100%" height="760" style="border:0;max-width:480px" allow="clipboard-write; web-share" loading="lazy"></iframe>`;
+  const snippet = `<iframe src="${gameUrl}" title="${(org.name || 'Great Links').replace(/"/g, '&quot;')}" width="100%" height="760" style="border:0;max-width:480px" allow="clipboard-write; web-share" loading="lazy"></iframe>`;
   const embed = h('div', { class: 'grid gap-y-3' },
     h('pre', { class: 'overflow-x-auto rounded-lg bg-zinc-950/5 p-4 font-mono text-base/6 whitespace-pre-wrap sm:text-sm/6 text-zinc-800 select-all dark:bg-white/5 dark:text-zinc-200' }, snippet),
     h('div', { class: 'flex flex-wrap gap-2' },
