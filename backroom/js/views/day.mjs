@@ -2,7 +2,8 @@
 // neighbouring schedule, per-hole stats, and nods. Live and past days keep their
 // words locked; their nods still save one hole at a time.
 import { api } from '../api.mjs';
-import { h, mount, pageHeader, button, badge, field, input, statGrid, emptyState, iconEl, toast, busy, confirmDialog, fmt } from '../ui.mjs';
+import { h, mount, pageHeader, button, badge, field, input, statGrid, emptyState, iconEl, toast, busy, confirmDialog, dialog, id as uid, fmt } from '../ui.mjs';
+import { aiStatus, aiTask, familiarityDots, chainText } from '../ai.mjs';
 import { checkDay, par as parOf, HOLES_PER_DAY } from '../validate.mjs';
 import { holeEditor, debounce } from '../editor/hole-editor.mjs';
 
@@ -35,6 +36,55 @@ const callout = (tone, title, body) => {
       h('p', { class: `text-base/6 font-medium sm:text-sm/6 ${t.title}` }, title),
       body ? (body instanceof Node ? body : h('p', { class: 'text-base/6 text-pretty text-zinc-600 sm:text-sm/6 dark:text-zinc-300' }, body)) : null));
 };
+
+// ── Build with AI: preview of a course Opus drafted ──────────────────────────
+const warnText = (w) => (typeof w === 'string' ? w : w?.msg || w?.message || '');
+const coursePreview = (res) => new Promise((resolve) => {
+  let chosen = null;
+  const holes = (Array.isArray(res?.holes) ? res.holes : []).filter((x) => x && Array.isArray(x.words));
+  const names = (Array.isArray(res?.names) ? res.names : []).map((n) => String(n || '').trim().slice(0, 40)).filter(Boolean);
+  const warnings = (Array.isArray(res?.warnings) ? res.warnings : []).map((w) => ({ hole: w?.hole ?? null, msg: warnText(w) })).filter((w) => w.msg);
+  const radioName = uid('course-name');
+  const radios = names.map((n, i) => h('input', {
+    type: 'radio', name: radioName, value: n, checked: i === 0, id: uid('cn'),
+    class: 'col-start-1 row-start-1 appearance-none rounded-full border border-zinc-300 bg-white checked:border-brand-600 checked:bg-brand-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:border-zinc-300 disabled:bg-zinc-100 disabled:checked:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:checked:border-brand-500 dark:checked:bg-brand-500 dark:focus-visible:outline-brand-500 dark:disabled:border-white/5 dark:disabled:bg-white/10 dark:disabled:checked:bg-white/10 forced-colors:appearance-auto',
+  }));
+  const body = h('div', { class: 'grid gap-y-6' },
+    h('ol', { role: 'list', class: 'grid' }, holes.map((c, i) => h('li', { class: 'grid gap-y-1 border-b border-zinc-950/5 py-3 first:pt-0 last:border-none dark:border-white/5' },
+      h('div', { class: 'flex flex-wrap items-baseline gap-x-3 gap-y-1' },
+        h('p', { class: 'text-base/6 font-medium text-zinc-500 tabular-nums sm:text-sm/6 dark:text-zinc-400' }, `Hole ${i + 1}`),
+        h('p', { class: 'min-w-0 font-mono text-base/6 font-semibold break-words text-zinc-950 sm:text-sm/6 dark:text-white' }, chainText(c.words))),
+      h('div', { class: 'flex flex-wrap items-center gap-x-3 gap-y-1 text-base/6 sm:text-sm/6' },
+        familiarityDots(c.familiarity),
+        c.source === 'pool' ? badge({ label: 'From the pool', tone: 'blue', title: 'An approved chain nobody has played yet.' })
+          : c.source === 'new' ? badge({ label: 'New chain', tone: 'brand', title: 'Built from approved pairs. Saving the day saves it.' }) : null)))),
+    names.length ? h('fieldset', {},
+      h('legend', { class: 'text-base/6 font-medium text-zinc-950 select-none sm:text-sm/6 dark:text-white' }, 'Course name'),
+      h('div', { class: 'mt-3 grid gap-y-3' }, radios.map((r, i) => h('div', { class: 'flex items-start gap-x-3' },
+        h('div', { class: 'flex h-lh shrink-0 items-center text-base/6 sm:text-sm/6' },
+          h('span', { class: 'group inline-grid size-5 grid-cols-1 sm:size-4' }, r,
+            h('span', { class: 'pointer-events-none col-start-1 row-start-1 size-[round(down,40%,1px)] self-center justify-self-center rounded-full bg-white group-not-has-checked:opacity-0 group-has-disabled:bg-zinc-400 dark:group-has-disabled:bg-white/25' }))),
+        h('label', { for: r.id, class: 'text-base/6 text-zinc-950 select-none sm:text-sm/6 dark:text-white' }, names[i]))))) : null,
+    res?.why ? h('div', { class: 'grid gap-y-1' },
+      h('p', { class: 'text-base/6 font-medium text-zinc-950 sm:text-sm/6 dark:text-white' }, 'Why Opus chose these'),
+      h('p', { class: 'text-base/6 text-pretty text-zinc-600 sm:text-sm/6 dark:text-zinc-300' }, String(res.why))) : null,
+    warnings.length ? callout('amber', `${warnings.length} ${warnings.length === 1 ? 'thing' : 'things'} to double-check`,
+      h('ul', { role: 'list', class: 'grid gap-y-1' }, warnings.map((w) => h('li', { class: 'text-base/6 text-pretty text-zinc-700 sm:text-sm/6 dark:text-zinc-300' },
+        w.hole != null && Number.isInteger(+w.hole) ? `Hole ${+w.hole + 1}: ${w.msg}` : w.msg)))) : null,
+    h('p', { class: 'text-base/6 text-pretty text-zinc-500 sm:text-sm/6 dark:text-zinc-400' },
+      'Every hole is built from approved pairs in the word pool. Using the course fills the editor; nothing is saved until you save the day.'));
+  dialog({
+    title: 'Course from Opus', size: 'lg', body,
+    actions: [
+      { label: 'Cancel', variant: 'secondary' },
+      { label: 'Use this course', variant: 'primary', onClick: ({ close }) => {
+        chosen = { holes, name: radios.find((r) => r.checked)?.value || names[0] || '' };
+        close();
+      } },
+    ],
+    onClose: () => resolve(chosen),
+  });
+});
 
 export default async function view({ params, navigate, canEdit }) {
   const date = String(params.date || '');
@@ -107,6 +157,48 @@ export default async function view({ params, navigate, canEdit }) {
   const nameHint = nameField.querySelector('[id^="hint"]');
   const paintName = () => { nameHint.textContent = `Shown at the top of the scorecard. ${nameIn.value.trim().length} of 40 characters.`; };
   paintName();
+
+  // ── Build with AI (editors, future days) ───────────────────────────────────
+  let aiPanel = null;
+  if (editable) {
+    const themeIn = input({ name: 'course-theme', maxlength: '60', placeholder: 'Winter, sports, food', autocomplete: 'off', 'aria-label': 'Theme for Opus (optional)' });
+    const buildBtn = button({ label: 'Build with AI', icon: 'sparkles' });
+    const statusEl = h('div', { class: 'empty:hidden' });
+    const status = aiStatus(statusEl);
+    const build = async () => {
+      const theme = themeIn.value.trim();
+      const res = await aiTask(status, {
+        kind: 'generate_course', input: { date, ...(theme ? { theme } : {}) },
+        label: 'Opus is putting together five holes and a name…',
+        hint: 'This usually takes under a minute. You can keep editing while you wait.',
+        buttons: [buildBtn], retry: build,
+      });
+      if (!res || !root.isConnected) return;
+      if (!Array.isArray(res.holes) || res.holes.length !== editors.length) {
+        status.fail({ message: 'Opus did not return a full course. Try again.' }, build);
+        return;
+      }
+      status.finish();
+      const picked = await coursePreview(res);
+      if (!picked) { status.finish('The course from Opus was not used. Build again for a different one.'); return; }
+      picked.holes.forEach((c, i) => editors[i]?.setHole({ seed: c.seed || c.words.map((w) => String(w)[0]).join(''), words: c.words }));
+      if (picked.name) nameIn.value = picked.name;
+      changed();
+      status.finish('The course from Opus is in the editor. Check it, then save the day.');
+      nameIn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+    buildBtn.addEventListener('click', build);
+    aiPanel = h('section', { class: 'grid gap-y-4 rounded-xl p-4 ring-1 ring-zinc-950/10 ring-inset sm:p-5 dark:ring-white/10', 'aria-label': 'Build with AI' },
+      h('div', { class: 'grid gap-y-1' },
+        h('h2', { class: 'flex items-center gap-x-2 text-base font-semibold text-zinc-950 sm:text-sm dark:text-white' },
+          iconEl('sparkles', 'size-4 shrink-0 fill-brand-600 dark:fill-brand-500'), 'Build with AI'),
+        h('p', { class: 'max-w-[65ch] text-base/6 text-pretty text-zinc-500 sm:text-sm/6 dark:text-zinc-400' },
+          'Opus drafts a full course for this date from unused chains in the approved word pool, with the right mix of long holes for the weekday. You see it before anything changes, and nothing is saved until you save.')),
+      h('div', { class: 'flex flex-wrap items-center gap-3' },
+        h('div', { class: 'min-w-0 flex-1 basis-56 sm:max-w-xs' }, themeIn),
+        buildBtn),
+      statusEl);
+  }
 
   // ── overall stats ──────────────────────────────────────────────────────────
   const statsBlock = plays > 0 ? statGrid([
@@ -304,6 +396,7 @@ export default async function view({ params, navigate, canEdit }) {
     header,
     notes.length ? h('div', { class: 'grid gap-y-3' }, notes) : null,
     statsBlock,
+    aiPanel,
     editable ? h('div', { class: 'grid max-w-md gap-y-6' }, nameField) : null,
     issuesEl,
     h('div', { class: 'grid gap-y-10' }, holeSections),

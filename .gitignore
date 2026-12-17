@@ -8,6 +8,7 @@ public/
 deno.lock
 netlify/lib/scheduledata.mjs
 netlify/lib/pairsdata.mjs
+netlify/lib/dictdata.mjs
 
 # Local secrets (Backroom setup key)
 .env

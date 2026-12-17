@@ -4,6 +4,7 @@ import { api } from '../api.mjs';
 import { current } from '../router.mjs';
 import { h, mount, pageHeader, button, badge, input, select, statGrid, table, emptyState, iconEl, toast, busy, confirmDialog, fmt } from '../ui.mjs';
 import { holeEditor } from '../editor/hole-editor.mjs';
+import { authorTools } from '../editor/author-tools.mjs';
 
 const STATUS = {
   approved: { label: 'Approved', tone: 'brand' },
@@ -170,10 +171,12 @@ async function editor({ id, query, navigate, canEdit }) {
 
   const errorMsg = h('p', { class: 'min-w-0 flex-1 text-base/6 text-zinc-500 sm:text-sm/6 dark:text-zinc-400' });
   let buttons = [];
+  let tools = null;
   const ed = holeEditor({
     hole, showNod: false, poolCheck: true, puzzleId: id, disabled: !canEdit,
-    onChange: () => paintActions(),
+    onChange: (v) => { paintActions(); tools?.syncSeed(v?.seed); },
   });
+  if (canEdit) tools = authorTools({ editor: ed, seed: hole.seed });
   const orig = JSON.stringify({ seed: hole.seed, words: hole.words });
   const isDirty = () => JSON.stringify({ seed: ed.value().seed, words: ed.value().words }) !== orig;
 
@@ -238,7 +241,9 @@ async function editor({ id, query, navigate, canEdit }) {
       h('div', {}, button({ label: 'All puzzles', icon: 'chevron-left', variant: 'ghost', size: 'sm', class: '-ml-2', href: '#/puzzles' })),
       pageHeader({
         title: item ? `Puzzle ${item.seed}` : 'New puzzle',
-        description: item ? null : 'Type a seed, then one word per letter. Each word must pair with the next as a familiar phrase.',
+        description: item ? null : canEdit
+          ? 'Type a seed, then one word per letter. Each word must pair with the next as a familiar phrase. Stuck? Author tools below can find chains for you.'
+          : 'Type a seed, then one word per letter. Each word must pair with the next as a familiar phrase.',
         actions: archiveBtn,
       })),
     item ? h('div', { class: 'flex flex-wrap items-center gap-x-3 gap-y-2 text-base/6 text-zinc-500 sm:text-sm/6 dark:text-zinc-400' }, meta) : null,
@@ -251,7 +256,8 @@ async function editor({ id, query, navigate, canEdit }) {
       ? h('div', { class: 'flex flex-col gap-4 border-t border-zinc-950/10 pt-6 sm:flex-row sm:items-center dark:border-white/10' },
         errorMsg,
         h('div', { class: 'flex flex-col-reverse gap-3 sm:flex-row' }, buttons))
-      : null);
+      : null,
+    tools ? tools.el : null);
 
   requestAnimationFrame(() => { if (canEdit && id == null) ed.focus(); });
   return node;

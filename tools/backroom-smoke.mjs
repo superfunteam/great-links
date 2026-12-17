@@ -11,6 +11,11 @@ import {
 } from '../netlify/lib/sponsors.mjs';
 import { TRACKING, AREAS } from '../netlify/lib/tracking.mjs';
 import { readFileSync } from 'node:fs';
+import { buildGraph, chainsForSeed, nearMisses, fillable, annotate, makeContext, diverse, unlocksWith, hasPhrase, PHRASE_RE } from '../netlify/lib/engine.mjs';
+import {
+  validatePicks, validateCourse, validateSuggest, validateRatings, validateScout, checkInput, pairContext,
+  costOf, tokensOf, PRICES, CREDITS_PER_USD, SCHEMA, KINDS as AI_KINDS
+} from '../netlify/lib/ai-author.mjs';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('  ok  ' + name); };
@@ -234,5 +239,219 @@ for (const e of TRACKING) {
   if (e.internal != null && e.internal !== 'rounds table' && !e.internal.startsWith('neterr_'))
     t(`${e.id}: kind ${e.internal} accepted by /api/event`, () => assert.ok(KINDS.has(e.internal), `${e.internal} missing from event.mjs KINDS`));
 }
+
+console.log('chain engine');
+const pairsText = readFileSync(new URL('../tools/pairs.txt', import.meta.url), 'utf8');
+const approved = pairsText.split('\n').map(l => l.trim().toLowerCase()).filter(l => PHRASE_RE.test(l));
+const G = buildGraph(approved);
+// reference: chain-finder's brute-force walk (every path from every start word, filtered by seed)
+const refChains = seed => {
+  const next = new Map();
+  for (const p of approved) { const [a, b] = p.toUpperCase().split(' '); if (!next.has(a)) next.set(a, new Set()); next.get(a).add(b); }
+  const out = new Set();
+  for (const s of next.keys()) {
+    const walk = path => {
+      if (path.length === seed.length) {
+        if (path.map(w => w[0]).join('') === seed && new Set(path).size === path.length) out.add(path.join(' '));
+        return;
+      }
+      for (const nx of next.get(path[path.length - 1]) || []) if (!path.includes(nx)) walk([...path, nx]);
+    };
+    if (s[0] === seed[0]) walk([s]);
+  }
+  return out;
+};
+for (const seed of ['SOFT', 'MOB', 'STORM', 'ADDER', 'PUT']) {
+  t(`chainsForSeed ${seed} matches the chain-finder walk`, () => {
+    const mine = chainsForSeed(G, seed);
+    const ref = refChains(seed);
+    assert.equal(mine.length, ref.size);
+    for (const c of mine) {
+      assert.ok(ref.has(c.words.join(' ')), c.words.join(' '));
+      assert.deepEqual(checkChain(seed, c.words), []);
+      c.links.forEach(l => assert.ok(approved.includes(l), l));
+    }
+  });
+}
+{
+  const { execFileSync } = await import('node:child_process');
+  const emitted = JSON.parse(execFileSync('node', [new URL('./chain-finder.mjs', import.meta.url).pathname, '--emit'], { encoding: 'utf8', maxBuffer: 1 << 26 }));
+  const sample = emitted.filter(c => c.words.every(w => w.length >= 2 && w.length <= 10)).slice(0, 60);
+  t('chain-finder emitted chains appear in chainsForSeed', () => {
+    for (const c of sample) assert.ok(chainsForSeed(G, c.seed).some(x => x.words.join(' ') === c.words.join(' ')), c.words.join(' '));
+  });
+}
+t('fixed pins a position', () => {
+  const c = chainsForSeed(G, 'SOFT', { fixed: [null, 'OIL', null, null] });
+  assert.ok(c.length > 0 && c.every(x => x.words[1] === 'OIL'));
+});
+t('bad seed -> no chains', () => { assert.deepEqual(chainsForSeed(G, 'ab'), []); assert.deepEqual(chainsForSeed(G, 'TOOLONG'), []); });
+t('cap respected', () => assert.ok(chainsForSeed(G, 'SOFT', { cap: 3 }).length <= 3));
+const knownWords = new Set(approved.flatMap(p => p.toUpperCase().split(' ')));
+for (const seed of ['SOFT', 'MOB', 'ADDER']) {
+  t(`nearMisses ${seed}: unapproved, both words known, and each really completes a chain`, () => {
+    const nm = nearMisses(G, seed, { limit: 40 });
+    assert.ok(nm.length > 0);
+    for (const m of nm) {
+      assert.ok(!approved.includes(m.phrase), m.phrase);
+      const [a, b] = m.phrase.toUpperCase().split(' ');
+      assert.ok(knownWords.has(a) && knownWords.has(b), m.phrase);
+      assert.ok(m.unlocks >= 1);
+      const g2 = buildGraph([...approved, m.phrase]);
+      assert.ok(chainsForSeed(g2, seed).some(c => c.links.includes(m.phrase)), m.phrase + ' unlocks nothing');
+    }
+  });
+}
+t('nearMisses honours exclude', () => {
+  const first = nearMisses(G, 'SOFT', { limit: 5 })[0].phrase;
+  assert.ok(!nearMisses(G, 'SOFT', { limit: 150, exclude: new Set([first]) }).some(m => m.phrase === first));
+});
+t('unlocksWith counts and leaves the graph alone', () => {
+  const m = nearMisses(G, 'SOFT', { limit: 1 })[0];
+  const [a, b] = m.phrase.toUpperCase().split(' ');
+  assert.ok(unlocksWith(G, m.phrase, ['SOFT']) >= 1);
+  assert.ok(!hasPhrase(G, a, b));
+  assert.equal(unlocksWith(G, 'snake oil', ['SOFT']), 0);    // already approved
+});
+t('fillable', () => { assert.equal(fillable(G, 'SOFT'), chainsForSeed(G, 'SOFT').length); assert.equal(fillable(G, 'QQQ'), 0); });
+const ctx = makeContext({
+  drafts: [{ words: ['SNAKE', 'OIL', 'FIELD', 'TRIP'], status: 'approved' }],
+  days: [{ date: '2026-12-01', holes: [{ seed: 'MOB', words: ['MAKE', 'OVER', 'BOARD'] }] }],
+  pairs: [{ phrase: 'make over', status: 'approved', familiarity: 5, flags: [] },
+          { phrase: 'over board', status: 'approved', familiarity: 4, flags: ['ambiguous'] }],
+});
+t('annotate', () => {
+  const [a] = annotate([{ seed: 'MOB', words: ['MAKE', 'OVER', 'BOARD'] }], ctx);
+  assert.equal(a.served, true); assert.equal(a.lastServed, '2026-12-01'); assert.equal(a.seedLastServed, '2026-12-01');
+  assert.equal(a.familiarity, 4.5); assert.deepEqual(a.flags, ['ambiguous']); assert.deepEqual(a.pendingLinks, []);
+  const [b] = annotate([{ seed: 'SOFT', words: ['SNAKE', 'OIL', 'FIELD', 'TRIP'] }], ctx);
+  assert.equal(b.inPool, true); assert.equal(b.served, false); assert.equal(b.familiarity, null);
+  assert.deepEqual(b.pendingLinks, ['snake oil', 'oil field', 'field trip']);
+});
+t('diverse: <= per seed, overlap <= 1 word', () => {
+  const d = diverse(annotate(chainsForSeed(G, 'SOFT'), ctx), { per: 3, total: 300 });
+  assert.ok(d.length <= 3);
+  for (let i = 0; i < d.length; i++) for (let j = i + 1; j < d.length; j++)
+    assert.ok(d[i].words.filter(w => d[j].words.includes(w)).length <= 1);
+});
+
+console.log('AI result validation');
+const cands = annotate(chainsForSeed(G, 'SOFT'), makeContext({}));
+const echo = i => cands[i].words.join(' ');
+t('valid picks pass', () => {
+  const { picks, rejected } = validatePicks({ picks: [{ i: 0, chain: echo(0), score: 8, why: 'Good.' }, { i: 2, chain: echo(2).toLowerCase(), score: 7, why: 'x' }] }, cands);
+  assert.equal(picks.length, 2); assert.equal(rejected.length, 0);
+});
+t('out-of-list indexes rejected', () => {
+  const { picks, rejected } = validatePicks({ picks: [{ i: cands.length, chain: 'X', score: 9, why: '' }, { i: -1, chain: 'X', score: 9, why: '' }, { i: 1.5, chain: 'X', score: 9, why: '' }] }, cands);
+  assert.equal(picks.length, 0); assert.equal(rejected.length, 3);
+});
+t('invented or mismatched chains rejected', () => {
+  const { picks, rejected } = validatePicks({ picks: [
+    { i: 0, chain: 'SNAKE OIL FIELD DAY', score: 9, why: '' },     // invented
+    { i: 0, chain: echo(1), score: 9, why: '' },                    // off by one
+  ] }, cands);
+  assert.equal(picks.length, 0); assert.equal(rejected.length, 2);
+});
+t('duplicates dropped, score clamped, why trimmed, max', () => {
+  const { picks } = validatePicks({ picks: [{ i: 0, chain: echo(0), score: 99, why: 'w'.repeat(500) }, { i: 0, chain: echo(0), score: 5, why: '' },
+    { i: 1, chain: echo(1), score: 0, why: '' }, { i: 2, chain: echo(2), score: 5, why: '' }] }, cands, { max: 2 });
+  assert.equal(picks.length, 2); assert.equal(picks[0].score, 10); assert.equal(picks[0].why.length, 140); assert.equal(picks[1].score, 1);
+});
+t('garbage picks -> empty', () => { assert.deepEqual(validatePicks(null, cands).picks, []); assert.deepEqual(validatePicks({ picks: 'x' }, cands).picks, []); });
+{
+  const mk = (seed, words) => ({ seed, words, links: linksOf(words), source: 'pool', familiarity: null, flags: [], pendingLinks: [] });
+  const cc = [mk('MOB', ['MOVE', 'ON', 'BOARD']), mk('EBB', ['EYE', 'BALL', 'BOY']), mk('AWE', ['ART', 'WORK', 'ETHIC']),
+    mk('SLOP', ['SECOND', 'LOOK', 'OUT', 'POST']), mk('ADDER', ['AIR', 'DROP', 'DEAD', 'END', 'RESULT']), mk('MOT', ['MOVE', 'ON', 'TOP'])];
+  const date = '2026-12-21';                                    // a Monday: one five-word hole
+  t('valid course passes and sorts by length', () => {
+    const r = validateCourse({ holes: [4, 0, 1, 2, 3], names: ['Back Nine', 'Left Field', 'Baby Steps'], why: 'ok' }, cc, { date, quota: 1 });
+    assert.deepEqual(r.errors, []); assert.equal(r.holes[4].seed, 'ADDER'); assert.equal(r.names.length, 3);
+  });
+  t('course: out-of-list index rejected', () => assert.ok(validateCourse({ holes: [0, 1, 2, 3, 99], names: ['A'], why: '' }, cc, { date, quota: 1 }).errors.length));
+  t('course: wrong count, duplicate, quota', () => {
+    assert.ok(validateCourse({ holes: [0, 1, 2, 3], names: ['A'] }, cc, { date, quota: 1 }).errors.length);
+    assert.ok(validateCourse({ holes: [0, 0, 1, 2, 4], names: ['A'] }, cc, { date, quota: 1 }).errors.length);
+    assert.match(validateCourse({ holes: [0, 1, 2, 3, 4], names: ['A'] }, cc, { date, quota: 2 }).errors.join(' '), /exactly 2 five-word/);
+  });
+  t('course: day rules apply (shared link)', () => assert.ok(validateCourse({ holes: [0, 1, 2, 4, 5], names: ['A'] }, cc, { date, quota: 1 }).errors.some(e => /move on|MOVE/.test(e))));
+  t('course: names over 40 rejected', () => assert.ok(validateCourse({ holes: [0, 1, 2, 3, 4], names: ['x'.repeat(41)] }, cc, { date, quota: 1 }).errors.length));
+}
+t('suggest: choose only from offered, propose only allowed shapes', () => {
+  const existing = new Set(approved);
+  const pc = pairContext(G, 'SOFT', existing);
+  const offered = pc.misses[0].phrase;
+  const left = [...pc.lefts.keys()][0].toLowerCase();
+  const r = validateSuggest({
+    choose: [{ phrase: offered, why: 'yes' }, { phrase: 'made up words', why: '' }, { phrase: 'banana split', why: '' }],
+    propose: [{ phrase: `${left} tzzz`, why: 'shape A' }, { phrase: 'zebra crossing', why: 'wrong shape' }, { phrase: 'snake oil', why: 'exists' }],
+  }, { seed: 'SOFT' }, pc, { graph: G, existing });
+  assert.deepEqual(r.items.map(x => x.phrase), [offered, `${left} tzzz`]);
+  assert.ok(r.skipped.some(x => x.phrase === 'banana split' && x.reason === 'not offered'));
+  assert.ok(r.skipped.some(x => x.phrase === 'zebra crossing'));
+});
+t('suggest from a word: WORD x with the letter only', () => {
+  const r = validateSuggest({ choose: [], propose: [{ phrase: 'snake pit', why: '' }, { phrase: 'snake eyes', why: '' }, { phrase: 'pit snake', why: '' }] },
+    { word: 'SNAKE', letter: 'P' }, null, { graph: buildGraph([]), existing: new Set() });
+  assert.deepEqual(r.items.map(x => x.phrase), ['snake pit']);
+});
+t('suggest: at most 10 proposals', () => {
+  const propose = Array.from({ length: 14 }, (_, k) => ({ phrase: 'snake p' + 'abcdefghijklmn'[k] + 'x', why: '' }));
+  assert.equal(validateSuggest({ choose: [], propose }, { word: 'SNAKE', letter: 'P' }, null, { graph: buildGraph([]), existing: new Set() }).items.length, 10);
+});
+t('ratings: in batch, 1-5, known flags only', () => {
+  const r = validateRatings({ ratings: [{ phrase: 'hot dog', familiarity: 5, flags: ['brand', 'made_up'] }, { phrase: 'hot dog', familiarity: 1, flags: [] },
+    { phrase: 'not asked', familiarity: 3, flags: [] }, { phrase: 'snake oil', familiarity: 9, flags: [] }] }, ['hot dog', 'snake oil']);
+  assert.deepEqual(r.ratings, [{ phrase: 'hot dog', familiarity: 5, flags: ['brand'] }]);
+  assert.deepEqual(r.missing, ['snake oil']);
+});
+t('scout: listed words only', () => {
+  const r = validateScout({ picks: [{ word: 'cat', why: 'pet' }, { word: 'XYZZY', why: '' }, { word: 'CAT', why: 'dup' }] }, [{ word: 'CAT', chains: 4 }], { limit: 5 });
+  assert.deepEqual(r, [{ word: 'CAT', chains: 4, why: 'pet' }]);
+});
+t('job input checks', () => {
+  assert.ok(checkInput('seed_chains', { seed: 'soft' }).input);
+  assert.ok(checkInput('seed_chains', { seed: 'so' }).error);
+  assert.equal(checkInput('generate_puzzle', {}).input.count, 6);
+  assert.ok(checkInput('generate_puzzle', { count: 11 }).error);
+  assert.ok(checkInput('generate_course', { date: '2026-02-30' }).error);
+  assert.ok(checkInput('suggest_pairs', { word: 'snake', letter: 'p' }).input);
+  assert.ok(checkInput('rate_pairs', { limit: 1501 }).error);
+  assert.ok(checkInput('nope', {}).error);
+});
+t('every kind has a strict schema', () => {
+  for (const k of AI_KINDS) {
+    const walk = s => { if (s.type === 'object') { assert.equal(s.additionalProperties, false); assert.deepEqual([...s.required].sort(), Object.keys(s.properties).sort()); Object.values(s.properties).forEach(walk); }
+                        if (s.type === 'array') walk(s.items); };
+    walk(SCHEMA[k]);
+  }
+});
+
+console.log('AI cost estimates');
+t('prices table', () => {
+  assert.deepEqual(PRICES['claude-opus-5-5'], { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.20 });
+  assert.deepEqual(PRICES['claude-sonnet-5-5'], { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.10 });
+  assert.deepEqual(PRICES['claude-haiku-5-5'], { input: 0.10, output: 0.50, cacheWrite: 0.12, cacheRead: 0.01 });
+  assert.equal(CREDITS_PER_USD, 180);
+});
+t('sonnet and haiku math', () => {
+  assert.equal(costOf('claude-sonnet-5-5', { input_tokens: 1e6, output_tokens: 1e6, cache_creation_input_tokens: 1e6, cache_read_input_tokens: 1e6 }).costUsd, 14.6);
+  assert.equal(costOf('claude-haiku-5-5', { input_tokens: 1e6, output_tokens: 1e6, cache_creation_input_tokens: 1e6, cache_read_input_tokens: 1e6 }).costUsd, 0.73);
+  assert.equal(costOf('claude-haiku-5-5', { input_tokens: 1e6, output_tokens: 1e6, cache_creation_input_tokens: 1e6, cache_read_input_tokens: 1e6 }).credits, 131.4);
+});
+t('1M of each token type', () => {
+  const c = costOf('claude-opus-5-5', { input_tokens: 1e6, output_tokens: 1e6, cache_creation_input_tokens: 1e6, cache_read_input_tokens: 1e6 });
+  assert.equal(c.costUsd, 29.2); assert.equal(c.credits, 5256); assert.equal(c.priced, true);
+});
+t('a typical call', () => {
+  const c = costOf('claude-opus-5-5', { input_tokens: 5000, output_tokens: 2000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+  assert.equal(c.costUsd, 0.06); assert.equal(c.credits, 10.8);
+});
+t('cache read alone', () => assert.equal(costOf('claude-opus-5-5', { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 10000 }).costUsd, 0.002));
+t('unknown model costs 0 and is flagged', () => assert.deepEqual(costOf('mystery-model', { input_tokens: 1e6 }), { costUsd: 0, credits: 0, priced: false }));
+t('missing or junk usage -> 0', () => {
+  assert.equal(costOf('claude-opus-5-5', null).costUsd, 0);
+  assert.deepEqual(tokensOf({ input_tokens: -5, output_tokens: 'x' }), { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+});
 
 console.log(`\n${n} checks passed`);

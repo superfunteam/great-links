@@ -9,6 +9,7 @@
   },
   "license": "ISC",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@netlify/database": "^2.0.0",
     "@tailwindcss/cli": "^4.3.3",
     "heroicons": "^2.2.0",

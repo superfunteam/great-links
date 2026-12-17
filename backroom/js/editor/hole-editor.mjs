@@ -7,9 +7,12 @@
 // Extra options (all optional): index (0-based, for labels), disabled (viewer: nothing
 // editable), poolCheck (show "already in the pool" from puzzle_check), puzzleId (exclude
 // self from that check). Extra methods: chainErrors(), nodErrors(), nodSlot (an element
-// the caller can mount nod actions into), focus().
+// the caller can mount nod actions into), focus(), setHole({seed, words}) (load a chain,
+// e.g. one picked in Author tools; ignored when words are locked).
+// Link chips show each pair's Word pool status (approved / pending / rejected / not in
+// the pool); editors can add a missing pair to the pool from the chip.
 import { api } from '../api.mjs';
-import { h, mount, iconEl, id as uid, button, field, input } from '../ui.mjs';
+import { h, mount, iconEl, id as uid, button, field, input, toast } from '../ui.mjs';
 import { checkChain, checkNod, par as parOf } from '../validate.mjs';
 
 const clean = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '');
@@ -22,8 +25,22 @@ export const debounce = (fn, ms) => {
   return d;
 };
 
-// Link text → known (in the pairs list). Shared by every editor on the page.
+// Link text → Word pool status: 'approved' | 'pending' | 'rejected' | 'none'.
+// Shared by every editor on the page; setPairStatus() repaints them all.
 const knownCache = new Map();
+const PAIR_EVENT = 'br:pair-status';
+const statusOfLink = (l) => {
+  const st = l?.status;
+  if (st === 'approved' || st === 'pending' || st === 'rejected') return st;
+  if (st === null) return 'none';
+  return l?.known ? 'approved' : 'none'; // older servers only send `known`
+};
+export const setPairStatus = (text, status) => {
+  const t = String(text || '').toLowerCase().trim();
+  if (!t) return;
+  knownCache.set(t, status || 'none');
+  try { window.dispatchEvent(new CustomEvent(PAIR_EVENT, { detail: { text: t, status } })); } catch { /* */ }
+};
 
 // The game's own nod glyphs (index.html NOD_ICONS), used only inside the player-facing
 // nod preview so editors see exactly what players get. UI controls use Heroicons.
@@ -106,6 +123,7 @@ export function holeEditor({
   let reveal = false;
   let serverErrors = [];
   let checkSeq = 0;
+  let forced = false;
 
   const words = () => [...seed].map((ch, k) => (rest[k] || rest[k] === '' ? ch + rest[k] : ch));
   const chainErrors = () => checkChain(seed, words()).errors.concat(poolCheck ? serverErrors : []);
@@ -140,11 +158,12 @@ export function holeEditor({
     [...seed].forEach((ch, k) => {
       if (k > 0) {
         const chip = h('span', { class: 'inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-sm/5 font-medium whitespace-nowrap sm:text-xs/5' });
-        const chipNote = h('span', { class: 'min-w-0 truncate text-zinc-500 dark:text-zinc-400' });
-        const linkRow = h('li', { class: 'flex items-center gap-x-3 text-base/6 sm:text-sm/6', 'aria-live': 'polite' },
-          h('span', { class: 'ml-4.25 h-7 w-px shrink-0 bg-zinc-950/10 dark:bg-white/15', 'aria-hidden': 'true' }),
-          chip, chipNote);
-        rows[k - 1].linkRow = linkRow; rows[k - 1].chip = chip; rows[k - 1].chipNote = chipNote;
+        const chipNote = h('span', { class: 'min-w-0 flex-1 truncate text-zinc-500 dark:text-zinc-400' });
+        const chipAction = h('span', { class: 'flex shrink-0 items-center empty:hidden' });
+        const linkRow = h('li', { class: 'flex min-h-9 items-center gap-x-3 text-base/6 sm:text-sm/6' },
+          h('span', { class: 'ml-4.25 h-9 w-px shrink-0 self-stretch bg-zinc-950/10 dark:bg-white/15', 'aria-hidden': 'true' }),
+          chip, h('span', { class: 'flex min-w-0 flex-1 items-center gap-x-2', 'aria-live': 'polite' }, chipNote), chipAction);
+        rows[k - 1].linkRow = linkRow; rows[k - 1].chip = chip; rows[k - 1].chipNote = chipNote; rows[k - 1].chipAction = chipAction;
         items.push(linkRow);
       }
       const wi = h('input', {
@@ -211,7 +230,24 @@ export function holeEditor({
     pending: 'bg-zinc-600/10 text-zinc-700 dark:bg-white/5 dark:text-zinc-400',
   };
   const CHIP_BASE = 'inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-sm/5 font-medium whitespace-nowrap sm:text-xs/5';
+  const NOTE = {
+    approved: 'In the word pool',
+    pending: 'Waiting for approval in Word pool',
+    rejected: 'Rejected in Word pool',
+    none: 'Not in the word pool yet',
+  };
   let checkFailed = false;
+  const canAddPairs = !disabled && !lockWords;
+  const addPair = (text, btn) => {
+    btn.disabled = true;
+    api('pair_add', { phrase: text })
+      .then(() => {
+        setPairStatus(text, 'approved');
+        toast(`“${text}” is in the word pool. Puzzles can use it now.`);
+        forceCheck();
+      })
+      .catch((err) => { btn.disabled = false; toast(err.ref ? `${err.message} Reference: ${err.ref}.` : err.message, { tone: 'error' }); });
+  };
   const paintLinks = () => {
     const W = words();
     rows.forEach((r, k) => {
@@ -220,16 +256,27 @@ export function holeEditor({
       if (a.length < 2 || b.length < 2) {
         r.chip.hidden = true;
         r.chipNote.textContent = '';
+        mount(r.chipAction);
+        r.chipText = null;
         return;
       }
       const text = `${a} ${b}`.toLowerCase();
-      const known = knownCache.get(text);
+      const st = knownCache.get(text);
       r.chip.hidden = false;
       r.chip.textContent = text;
-      r.chip.className = cx(CHIP_BASE, known === true ? CHIP.known : known === false ? CHIP.unknown : CHIP.pending);
-      r.chipNote.textContent = known === true ? 'Known pair'
-        : known === false ? 'New pair. Check it is a real phrase.'
-          : checkFailed ? 'Not checked' : 'Checking';
+      r.chip.className = cx(CHIP_BASE, st === 'approved' ? CHIP.known : st ? CHIP.unknown : CHIP.pending);
+      r.chipNote.textContent = st ? NOTE[st] || NOTE.none : checkFailed ? 'Not checked' : 'Checking';
+      // Keep the button node while the pair is unchanged, so focus survives repaints.
+      const key = `${text}|${st}`;
+      if (r.chipText === key) return;
+      r.chipText = key;
+      mount(r.chipAction, canAddPairs && st && st !== 'approved'
+        ? button({
+          label: st === 'pending' ? 'Approve' : 'Add to pool', size: 'sm', variant: 'ghost', icon: 'plus',
+          'aria-label': `${st === 'pending' ? 'Approve' : 'Add'} “${text}” ${st === 'pending' ? 'in' : 'to'} the word pool`,
+          onClick: (e) => addPair(text, e.currentTarget),
+        })
+        : null);
     });
   };
 
@@ -238,8 +285,9 @@ export function holeEditor({
     const anyLink = W.some((w, k) => k > 0 && w.length >= 2 && W[k - 1].length >= 2);
     const needLinks = W.some((w, k) => k > 0 && w.length >= 2 && W[k - 1].length >= 2 && !knownCache.has(`${W[k - 1]} ${w}`.toLowerCase()));
     const structurallyOk = !checkChain(seed, W).errors.length;
+    const force = forced; forced = false;
     if (!anyLink && !(poolCheck && structurallyOk)) return;
-    if (!needLinks && !(poolCheck && structurallyOk)) { if (serverErrors.length) { serverErrors = []; paintAll(); } return; }
+    if (!force && !needLinks && !(poolCheck && structurallyOk)) { if (serverErrors.length) { serverErrors = []; paintAll(); } return; }
     const seq = ++checkSeq;
     try {
       const res = await api('puzzle_check', { seed, words: W, ...(puzzleId != null ? { id: puzzleId } : {}) });
@@ -247,7 +295,7 @@ export function holeEditor({
       checkFailed = false;
       for (const l of res.links || []) {
         const [x, y] = String(l.text).split(' ');
-        if ((x || '').length >= 2 && (y || '').length >= 2) knownCache.set(l.text, !!l.known);
+        if ((x || '').length >= 2 && (y || '').length >= 2) knownCache.set(String(l.text).toLowerCase(), statusOfLink(l));
       }
       serverErrors = structurallyOk ? (res.errors || []).filter((e) => e.word == null).map((e) => ({ msg: e.msg, server: true })) : [];
     } catch {
@@ -257,6 +305,8 @@ export function holeEditor({
     paintAll();
     onChange?.(value());
   }, 450);
+  // Re-check now, even when every link is cached (e.g. after a pair was approved).
+  const forceCheck = () => { forced = true; serverCheck(); };
 
   // ── painting ───────────────────────────────────────────────────────────────
   const paintWords = () => {
@@ -472,6 +522,28 @@ export function holeEditor({
   paintNod();
   serverCheck();
 
+  // Another editor (or the Author tools) changed a pair's status: repaint our chips.
+  const onPair = () => {
+    if (!el.isConnected) { window.removeEventListener(PAIR_EVENT, onPair); return; }
+    paintLinks();
+  };
+  window.addEventListener(PAIR_EVENT, onPair);
+
+  // Load a whole chain, as if the editor had typed it.
+  const setHole = ({ seed: s, words: w } = {}) => {
+    if (lockWords) return false;
+    seed = clean(s).slice(0, 5);
+    seedInput.value = seed;
+    const W = (w || []).map(clean);
+    rest = [...seed].map((ch, k) => (W[k] ? (W[k][0] === ch ? W[k].slice(1) : W[k]).slice(0, 9) : ''));
+    parked.clear();
+    touched.clear();
+    W.forEach((x, k) => { if (x) touched.add(k); });
+    buildRows();
+    changed();
+    return true;
+  };
+
   const value = () => {
     const W = words();
     const v = { seed, words: W };
@@ -490,6 +562,8 @@ export function holeEditor({
     // Show every word's problem, including fields nobody has typed in yet.
     revealErrors: () => { [...seed].forEach((_, k) => touched.add(k)); paintWords(); },
     focus: () => (lockWords ? (showNod ? textIn.focus() : null) : seedInput.focus()),
+    setHole,
+    refreshLinks: forceCheck,
   };
 }
 

@@ -74,6 +74,22 @@ const runwayBlock = (runway = {}) => {
       'A week uses 21 five-word chains. Approved drafts and the reserve both count.'));
 };
 
+// Word pool: pairs and seeds Opus or an editor proposed, waiting for a person.
+const poolBlock = (pool, canEdit) => {
+  if (!pool) return null;
+  const pairs = Number(pool.pendingPairs) || 0, seeds = Number(pool.pendingSeeds) || 0;
+  const n = pairs + seeds;
+  return h('div', { class: 'grid gap-y-3 border-t border-zinc-950/10 pt-4 dark:border-white/10' },
+    h('div', { class: 'flex flex-wrap items-center justify-between gap-3' },
+      h('div', { class: 'flex flex-wrap items-center gap-2 text-base/6 sm:text-sm/6' },
+        h('p', { class: 'font-medium text-zinc-950 dark:text-white' }, 'Word pool'),
+        badge({ label: n ? `${fmt.num(n)} waiting for review` : 'Nothing to review', tone: n ? 'amber' : 'neutral' })),
+      n && canEdit ? button({ label: 'Review', size: 'sm', href: '#/pool?status=pending' + (pairs ? '' : '&tab=seeds') }) : null),
+    h('p', { class: 'text-base/6 text-pretty text-zinc-500 tabular-nums sm:text-sm/6 dark:text-zinc-400' },
+      n ? `${fmt.num(pairs)} ${pairs === 1 ? 'pair' : 'pairs'} and ${fmt.num(seeds)} ${seeds === 1 ? 'seed' : 'seeds'} are pending. Puzzles only use them once someone approves them.`
+        : 'New pairs and seeds from Opus wait here until someone approves them.'));
+};
+
 export default async function view({ navigate, me }) {
   const d = await api('dashboard');
   const k = d.kpis || {};
@@ -111,7 +127,7 @@ export default async function view({ navigate, me }) {
       h('div', { class: 'grid gap-x-12 gap-y-10 @3xl:grid-cols-[3fr_2fr]' },
         section({ title: 'Rounds played', description: 'Last 14 days.' }, playsChart(d.plays14 || [])),
         section({ title: 'Puzzle runway', description: 'How long the puzzle supply lasts.', actions: button({ label: 'Puzzles', size: 'sm', variant: 'ghost', icon: 'puzzle-piece', href: '#/puzzles' }) },
-          runwayBlock(d.runway)))),
+          h('div', { class: 'grid gap-y-6' }, runwayBlock(d.runway), poolBlock(d.pool, canEdit))))),
 
     section({ title: 'Coming up', description: 'The next scheduled days. Select a day to edit it.', actions: button({ label: 'Calendar', size: 'sm', variant: 'ghost', icon: 'calendar-days', href: '#/calendar' }) },
       (d.upcoming || []).length

@@ -3,6 +3,8 @@
 // mirror (backroom/js/validate.mjs) all agree on exactly one definition.
 
 export const HOLES_PER_DAY = 5;
+/** Five-word holes per day, Sun..Sat (mirrors build.mjs). */
+export const LONG_BY_WEEKDAY = [5, 1, 2, 2, 3, 4, 5];
 export const SEED_RE = /^[A-Z]{3,5}$/;
 export const WORD_RE = /^[A-Z]{2,10}$/;
 export const NOD_ICONS = ['listen', 'read', 'watch'];
