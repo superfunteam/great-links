@@ -1,4 +1,4 @@
-// AI author helpers shared by the puzzle editor, day editor and Word pool.
+// AI author helpers shared by the puzzle editor, day editor and Word pool page.
 // Contract: ai-author spec, "Backroom API" (ai_start, ai_job) and "Backroom UI".
 //
 // runJob(kind, input, {onProgress, resumeKey}) → result. Starts a job with ai_start,

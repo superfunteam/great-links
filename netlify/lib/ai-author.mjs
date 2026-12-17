@@ -4,20 +4,20 @@
 //
 // The one rule: the model never writes a chain. It picks indexes into a list
 // the engine built from approved pairs, echoing each chain so an off-by-one
-// can't slip through. Anything it proposes (pairs, seeds) is stored pending and
-// does nothing until a person approves it.
+// can't slip through. The word pool itself (pairs, seeds, ratings) is curated
+// locally from the repo files (tools/pool.mjs, tools/POOL.md); no AI job here
+// ever changes it.
+import { chainsForSeed, annotate, diverse, seedNear, chainKey } from './engine.mjs';
 import {
-  chainsForSeed, nearMisses, annotate, diverse, seedNear, chainKey, PHRASE_RE, hasPhrase, unlocksWith
-} from './engine.mjs';
-import {
-  SEED_RE, WORD_RE, SEED_COOLDOWN, HOLES_PER_DAY, LONG_BY_WEEKDAY, checkDay, dayWarnings, normHole
+  SEED_RE, SEED_COOLDOWN, HOLES_PER_DAY, LONG_BY_WEEKDAY, checkDay, dayWarnings, normHole
 } from './chain.mjs';
 
 export const MODEL = 'claude-opus-5-5';
-export const KINDS = ['seed_chains', 'generate_puzzle', 'generate_course', 'suggest_pairs', 'rate_pairs', 'scout_seeds'];
-export const FLAGS = ['obscure', 'regional', 'offensive', 'ambiguous', 'brand', 'not_a_phrase'];
-export const EFFORT = { rate_pairs: 'low' };          // everything else: medium
-export const RATE_BATCH = 150;
+export const KINDS = ['seed_chains', 'generate_puzzle', 'generate_course'];
+// Kinds the Backroom ran before pool curation moved to the repo; old ai_calls
+// rows still carry them, so the Usage page can still filter on them.
+export const LEGACY_KINDS = ['suggest_pairs', 'rate_pairs', 'scout_seeds'];
+export const EFFORT = {};                              // every kind: medium
 export const MAX_SEED_CANDIDATES = 200;
 export const MAX_PICKS = 12;
 
@@ -86,34 +86,6 @@ export function checkInput(kind, raw = {}) {
           || new Date(date + 'T12:00:00Z').toISOString().slice(0, 10) !== date) return { error: 'That is not a date.' };
       return { input: { date, theme: th } };
     }
-    case 'suggest_pairs': {
-      if (r.seed != null && r.seed !== '') {
-        const seed = String(r.seed).toUpperCase().trim();
-        if (!SEED_RE.test(seed)) return { error: 'Seeds are 3 to 5 letters, A to Z.' };
-        return { input: { seed } };
-      }
-      const word = String(r.word ?? '').toUpperCase().trim(), letter = String(r.letter ?? '').toUpperCase().trim();
-      if (!WORD_RE.test(word)) return { error: 'Give a seed, or a word of 2 to 10 letters.' };
-      if (!/^[A-Z]$/.test(letter)) return { error: 'Give the letter the next word should start with.' };
-      return { input: { word, letter } };
-    }
-    case 'rate_pairs': {
-      if (Array.isArray(r.phrases) && r.phrases.length) {
-        const phrases = [...new Set(r.phrases.slice(0, 1500).map(p => String(p).trim().toLowerCase()))].filter(p => PHRASE_RE.test(p));
-        if (!phrases.length) return { error: 'None of those are pairs.' };
-        return { input: { phrases, limit: phrases.length } };
-      }
-      const limit = r.limit == null || r.limit === '' ? 600 : Number(r.limit);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 1500) return { error: 'Rate 1 to 1,500 pairs at a time.' };
-      return { input: { limit } };
-    }
-    case 'scout_seeds': {
-      const length = r.length == null || r.length === '' ? null : Number(r.length);
-      if (length != null && ![3, 4, 5].includes(length)) return { error: 'Length is 3, 4, 5 or any.' };
-      const limit = r.limit == null || r.limit === '' ? 30 : Number(r.limit);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 60) return { error: 'Scout 1 to 60 seeds at a time.' };
-      return { input: { length, limit } };
-    }
     default: return { error: 'Unknown AI job.' };
   }
 }
@@ -140,9 +112,6 @@ export const SYSTEM = {
   seed_chains: `${GAME}\n\nYour task: rank candidate chains for one seed and pick the best ones (at most ${MAX_PICKS}). Score each pick 1 to 10 (10 = every link is a phrase everyone knows and the chain is a pleasure to solve; 5 = playable but one link is a stretch; below 4 = do not pick it at all). "why" is one short plain sentence, 140 characters at most, naming what makes it work or the weakest link.\n\n${THEME_RULE}\n\n${LIST_RULE}`,
   generate_puzzle: `${GAME}\n\nYour task: pick the requested number of the best puzzles from a list of candidate chains across many seeds. Prefer different seeds, different lengths when no length is asked for, and different vocabulary across picks. Score each pick 1 to 10 as an editor would. "why" is one short plain sentence, 140 characters at most.\n\n${THEME_RULE}\n\n${LIST_RULE}`,
   generate_course: `${GAME}\n\nYour task: build one day's course: exactly ${HOLES_PER_DAY} holes chosen from a numbered list, plus three name options for the course.\nRules the server will check:\n- Exactly the requested number of five-word holes; the rest are three- or four-word holes.\n- No two holes share a seed, a word or a link.\n- Prefer chains marked pool (already written by editors) when they are as good; new chains are fine too.\n- The holes should feel like a set: varied vocabulary, a mix of easier and harder, nothing that repeats another hole's idea.\nCourse names are short, warm and golf-flavoured or playful (like "Back Nine", "Left Field", "Baby Steps"), 40 characters at most, title case, and if there is a theme they should nod to it. "why" is one or two plain sentences on how the course hangs together.\nList the holes in any order; the server sorts them.\n\n${THEME_RULE}\n\nYou may only use numbers from the list. Never invent a chain.`,
-  suggest_pairs: `${GAME}\n\nYour task: help grow the approved list of two-word phrases ("pairs") that chains are built from. Every pair you return is reviewed by a person before it is used, so be strict: only real, common phrases or compounds that an ordinary adult would recognise instantly ("snake oil", "over board", "time out"). Reject anything that is merely grammatical ("big dog"), obscure, technical, regional, a brand name or crude. Returning nothing is better than returning a weak pair. "why" is a short plain note for the reviewer, 140 characters at most (for example how the phrase is used).`,
-  rate_pairs: `${GAME}\n\nYour task: rate how familiar each two-word phrase ("pair") is to an ordinary adult English speaker, and flag problems.\nFamiliarity: 5 = everyone says or hears it all the time ("hot dog", "time out"); 4 = common, nobody hesitates ("snake oil"); 3 = known but a little niche; 2 = many people would not get it; 1 = very few people know it, or it is not really a phrase.\nFlags (zero or more): obscure (specialist or rare), regional (mainly one country or region), offensive (crude, slur, or upsetting), ambiguous (the two words do not clearly join into one phrase in a single obvious way), brand (a trade name), not_a_phrase (just two words next to each other).\nReturn one rating for EVERY phrase you are given, in the order given, copying each phrase exactly. Never skip a phrase and never return an empty list.`,
-  scout_seeds: `${GAME}\n\nYour task: choose new SEED words. A seed is shown to every player as the puzzle's title, so it must be a well-known everyday English word: something a ten-year-old would recognise. Prefer base words: no plurals or verb endings (-S, -ED, -ING) unless that form is a common word in its own right (NEWS, BLESSED). No proper nouns, abbreviations, archaic or dialect words, crude or offensive words, slurs or words that are mostly used as insults, and nothing grim. Each candidate is listed with how many chains it can make; more chains is better, but only among words that pass the bar. "why" is a few words for the reviewer, 140 characters at most. Choose only from the list, copying each word exactly.`,
 };
 
 // ── schemas (strict JSON; ranges are stated in descriptions and checked here) ─
@@ -162,16 +131,6 @@ export const SCHEMA = {
     names: { type: 'array', items: str('A course name, 40 characters at most.'), description: 'Exactly 3 name options, best first.' },
     why: str('One or two sentences.'),
   }),
-  suggest_pairs: obj({
-    choose: { type: 'array', items: obj({ phrase: str('Exactly as listed.'), why: str('Short note for the reviewer.') }),
-              description: 'Phrases from the offered list that are real, common phrases.' },
-    propose: { type: 'array', items: obj({ phrase: str('Two lowercase words separated by one space.'), why: str('Short note for the reviewer.') }),
-               description: 'At most 10 new phrases in the allowed shapes.' },
-  }),
-  rate_pairs: obj({ ratings: { type: 'array', items: obj({
-    phrase: str('Exactly as given.'), familiarity: int('1 to 5.'),
-    flags: { type: 'array', items: { type: 'string', enum: FLAGS } } }) } }),
-  scout_seeds: obj({ picks: { type: 'array', items: obj({ word: str('Exactly as listed.'), why: str('A few words.') }) } }),
 };
 
 // ── candidate lists ─────────────────────────────────────────────────────────
@@ -236,64 +195,6 @@ export function coursePrompt(input, cands, quota) {
     `Candidates (${cands.length}):\n\n${listLines(cands, { source: true })}`;
 }
 
-/** suggest_pairs from a seed: near misses, plus the anchor words a brand-new
- *  word could attach to (first slot or last slot). */
-export function pairContext(graph, seed, exclude) {
-  const misses = nearMisses(graph, seed, { limit: 150, exclude });
-  const n = seed.length;
-  // words that end a full left run over positions 0..n-2 (a new last word joins them)
-  const lefts = new Map(), rights = new Map();
-  for (const p of runs(graph, seed, 0, n - 2)) lefts.set(p[p.length - 1], (lefts.get(p[p.length - 1]) || 0) + 1);
-  for (const p of runs(graph, seed, 1, n - 1)) rights.set(p[0], (rights.get(p[0]) || 0) + 1);
-  const top = m => [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 40);
-  return { misses, lefts: new Map(top(lefts)), rights: new Map(top(rights)) };
-}
-
-// every in-graph run over seed positions lo..hi (no repeated word), capped
-function runs(graph, seed, lo, hi, cap = 20000) {
-  const out = [], path = [];
-  const starts = lo === hi ? [...(graph.known?.get(seed[lo]) || [])] : [...graph.keys()].filter(w => w[0] === seed[lo]);
-  const walk = k => {
-    if (out.length >= cap) return;
-    if (k > hi) { out.push([...path]); return; }
-    const pool = k === lo ? starts : [...(graph.get(path[path.length - 1]) || [])].filter(w => w[0] === seed[k]);
-    for (const w of pool) {
-      if (path.includes(w) || (k < hi && !graph.has(w))) continue;
-      path.push(w); walk(k + 1); path.pop();
-    }
-  };
-  walk(lo);
-  return out;
-}
-
-export function suggestPrompt(input, pc) {
-  if (input.word) {
-    return `Word: ${input.word.toLowerCase()}\nPropose up to 10 common phrases of the shape "${input.word.toLowerCase()} x", where x is one word starting with "${input.letter.toLowerCase()}". Leave "choose" empty.`;
-  }
-  const seed = input.seed, n = seed.length;
-  const lines = [`Seed: ${seed}. A chain needs ${n} words starting ${seed.split('').join(', ')}.`];
-  lines.push(`\nOffered phrases. Each would complete chains for this seed if approved (number = chains it unlocks). Choose only the real, common ones:\n`);
-  lines.push(pc.misses.map(m => `${m.phrase} (${m.unlocks})`).join('\n') || '(none)');
-  lines.push(`\nYou may also propose up to 10 new phrases in exactly one of these shapes:`);
-  lines.push(`A) "<one of these words> <a new word starting with ${seed[n - 1].toLowerCase()}>": ${[...pc.lefts.keys()].map(w => w.toLowerCase()).join(', ') || '(none)'}`);
-  lines.push(`B) "<a new word starting with ${seed[0].toLowerCase()}> <one of these words>": ${[...pc.rights.keys()].map(w => w.toLowerCase()).join(', ') || '(none)'}`);
-  return lines.join('\n');
-}
-
-export function ratePrompt(batch) {
-  return `Rate all ${batch.length} of these phrases (your "ratings" list must have ${batch.length} entries):\n\n${batch.join('\n')}`;
-}
-
-/** Drop plain plurals/third-person forms (WORDS when WORD is also a word): weak seeds. */
-export function isPlainPlural(word, dict) {
-  return word.length > 3 && word.endsWith('S') && !word.endsWith('SS') && dict.has(word.slice(0, -1));
-}
-
-export function scoutPrompt(input, cands) {
-  return `Choose up to ${input.limit} new seeds from these ${cands.length} candidates (word: chains it can make):\n\n` +
-    cands.map(c => `${c.word}: ${c.chains}`).join('\n');
-}
-
 // ── validators ──────────────────────────────────────────────────────────────
 
 /** Picks by index; each must echo its chain. Returns {picks, rejected}. */
@@ -340,80 +241,5 @@ export function validateCourse(raw, cands, { date, quota, neighbours = [] }) {
     .map(w => (w.hole == null ? w.msg : `${order[w.hole].seed}: ${w.msg}`));
   return { errors: [], holes: order, names: okNames, why: cleanWhy(raw.why, 500), warnings };
 }
-
-/** suggest_pairs. choose must come from the offered list; propose must fit an
- *  allowed shape. existing = phrases already in pool_pairs (any status).
- *  Returns {items:[{phrase, why, unlocks, kind}], skipped:[{phrase, reason}]}. */
-export function validateSuggest(raw, input, pc, { graph, existing }) {
-  const items = [], skipped = [], seen = new Set();
-  const offered = new Map((pc?.misses || []).map(m => [m.phrase, m.unlocks]));
-  const take = (p, kind, unlocks) => {
-    seen.add(p.phrase); items.push({ phrase: p.phrase, why: cleanWhy(p.why), unlocks, kind });
-  };
-  const clean = v => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-  for (const c of Array.isArray(raw?.choose) ? raw.choose : []) {
-    const phrase = clean(c?.phrase);
-    if (input.word) { skipped.push({ phrase, reason: 'not offered' }); continue; }
-    if (!offered.has(phrase)) { skipped.push({ phrase, reason: 'not offered' }); continue; }
-    if (seen.has(phrase)) continue;
-    if (existing.has(phrase)) { skipped.push({ phrase, reason: 'already in the pool' }); continue; }
-    take({ phrase, why: c.why }, 'near_miss', offered.get(phrase));
-  }
-  let proposed = 0;
-  for (const c of Array.isArray(raw?.propose) ? raw.propose : []) {
-    const phrase = clean(c?.phrase);
-    if (!PHRASE_RE.test(phrase)) { skipped.push({ phrase, reason: 'not two words of 2 to 10 letters' }); continue; }
-    const [a, b] = phrase.toUpperCase().split(' ');
-    let unlocks = null;
-    if (input.word) {
-      if (a !== input.word || b[0] !== input.letter) { skipped.push({ phrase, reason: 'wrong shape' }); continue; }
-    } else {
-      const seed = input.seed;
-      const A = pc.lefts.has(a) && b[0] === seed[seed.length - 1];
-      const B = pc.rights.has(b) && a[0] === seed[0];
-      if (!A && !B) {
-        if (offered.has(phrase)) unlocks = offered.get(phrase);          // a near miss proposed instead of chosen
-        else { skipped.push({ phrase, reason: 'wrong shape' }); continue; }
-      } else unlocks = (A ? pc.lefts.get(a) : 0) + (B ? pc.rights.get(b) : 0);
-    }
-    if (a === b) { skipped.push({ phrase, reason: 'same word twice' }); continue; }
-    if (seen.has(phrase)) continue;
-    if (existing.has(phrase) || hasPhrase(graph, a, b)) { skipped.push({ phrase, reason: 'already in the pool' }); continue; }
-    if (proposed >= 10) { skipped.push({ phrase, reason: 'over the limit of 10' }); continue; }
-    proposed++;
-    take({ phrase, why: c.why }, 'new', unlocks);
-  }
-  return { items, skipped };
-}
-
-/** rate_pairs: one rating per phrase in the batch. Returns {ratings, missing}. */
-export function validateRatings(raw, batch) {
-  const want = new Set(batch), got = new Map();
-  for (const r of Array.isArray(raw?.ratings) ? raw.ratings : []) {
-    const phrase = String(r?.phrase ?? '').trim().toLowerCase();
-    if (!want.has(phrase) || got.has(phrase)) continue;
-    const f = Number(r.familiarity);
-    if (!Number.isInteger(f) || f < 1 || f > 5) continue;
-    const flags = [...new Set((Array.isArray(r.flags) ? r.flags : []).filter(x => FLAGS.includes(x)))].sort();
-    got.set(phrase, { phrase, familiarity: f, flags });
-  }
-  return { ratings: [...got.values()], missing: batch.filter(p => !got.has(p)) };
-}
-
-/** scout_seeds: words from the list only. */
-export function validateScout(raw, cands, { limit }) {
-  const by = new Map(cands.map(c => [c.word, c])), out = [], seen = new Set();
-  for (const p of Array.isArray(raw?.picks) ? raw.picks : []) {
-    const word = String(p?.word ?? '').trim().toUpperCase();
-    if (!by.has(word) || seen.has(word)) continue;
-    seen.add(word);
-    out.push({ word, chains: by.get(word).chains, why: cleanWhy(p.why) });
-    if (out.length >= limit) break;
-  }
-  return out;
-}
-
-/** How many chains, over the given seeds, use the phrase once approved. */
-export const unlocksFor = (graph, phrase, seeds) => unlocksWith(graph, phrase, seeds);
 
 export { chainKey, normHole };

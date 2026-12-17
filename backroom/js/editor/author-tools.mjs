@@ -1,16 +1,15 @@
-// Author tools for the puzzle editor: three tabs that help an editor find a chain.
-//   From a seed   — every legal chain for a seed, built from approved pairs (seed_chains,
-//                   instant), optionally ranked by Opus (seed_chains job).
-//   Generate      — Opus picks fresh puzzles from unused chains (generate_puzzle job).
-//   Grow the pool — Opus proposes new pairs for a seed (suggest_pairs job); they wait
-//                   as pending until an editor approves them here or in Word pool.
-// Opus never writes a chain: every candidate comes from the server's own list.
+// Author tools for the puzzle editor: two tabs that help an editor find a chain.
+//   From a seed — every legal chain for a seed, built from approved pairs (seed_chains,
+//                 instant), optionally ranked by Opus (seed_chains job).
+//   Generate    — Opus picks fresh puzzles from unused chains (generate_puzzle job).
+// Opus never writes a chain: every candidate comes from the server's own list. The word
+// pool itself is curated by the puzzle team in the repo (tools/POOL.md), not here.
 //
 // authorTools({editor, seed}) → {el, syncSeed(seed)}
 import { api } from '../api.mjs';
 import { h, mount, button, badge, input, select, field, emptyState, skeleton, iconEl, toast, id as uid, fmt } from '../ui.mjs';
 import { aiStatus, aiTask, familiarityDots, FLAGS, chainText, plural } from '../ai.mjs';
-import { setPairStatus, debounce } from './hole-editor.mjs';
+import { debounce } from './hole-editor.mjs';
 
 const cleanSeed = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
 const SEED_OK = /^[A-Z]{3,5}$/;
@@ -59,7 +58,7 @@ const chainBadges = (c, { showSeedNote = false } = {}) => {
   if (c.inPool) out.push(badge({ label: 'In pool', tone: 'blue', title: 'Already saved as a puzzle.' }));
   if (c.served || c.lastServed) out.push(badge({ label: c.lastServed ? `Served ${fmt.dateShort(c.lastServed)}` : 'Served', tone: 'neutral', title: c.lastServed ? `Players saw this chain on ${fmt.date(c.lastServed)}.` : 'Players have seen this chain.' }));
   if (showSeedNote && c.seedLastServed) out.push(badge({ label: `Seed used ${fmt.dateShort(c.seedLastServed)}`, tone: 'neutral' }));
-  if ((c.pendingLinks || []).length) out.push(badge({ label: c.pendingLinks.length === 1 ? 'Has a pending pair' : `${c.pendingLinks.length} pending pairs`, tone: 'amber', title: (c.pendingLinks || []).join(', ') }));
+  if ((c.pendingLinks || []).length) out.push(badge({ label: c.pendingLinks.length === 1 ? 'A pair not in the pool' : `${c.pendingLinks.length} pairs not in the pool`, tone: 'amber', title: (c.pendingLinks || []).join(', ') }));
   for (const f of c.flags || []) { const x = FLAGS[f]; if (x) out.push(badge({ label: x.label, tone: x.tone })); }
   return out;
 };
@@ -143,18 +142,16 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
     if (!data) { mount(listEl, skeleton(4)); return; }
     if (data.failed) { mount(listEl, callout('amber', 'Could not load chains', data.failed)); return; }
     mount(seedNote, data.approvedSeed === false
-      ? callout('amber', `${seed} is not an approved seed yet`,
-        'You can still use one of these chains, but the seed will not be picked for auto days until someone approves it in Word pool.',
-        button({ label: 'Approve seed', size: 'sm', icon: 'check', onClick: (e) => approveSeed(e.currentTarget) }))
+      ? callout('amber', `${seed} is not in the seed list`,
+        'You can still use one of these chains. Opus will not pick this seed when it generates puzzles on its own. To add it to the seed list, ask the puzzle team.')
       : null);
     const chains = Array.isArray(data.chains) ? data.chains : [];
     if (!chains.length) {
       mount(listEl, emptyState({
         title: `No chains for ${seed} yet`,
         body: includeUsed
-          ? 'The approved pairs cannot make a chain for this seed. Try Grow the pool to ask Opus for pairs that would.'
-          : 'Every chain for this seed is used, or the approved pairs cannot make one. Include used chains, or try Grow the pool.',
-        action: button({ label: 'Grow the pool', size: 'sm', onClick: () => selectTab('grow') }),
+          ? 'The word pool cannot make a chain for this seed yet. Try another seed, or ask the puzzle team to add pairs for it.'
+          : 'Every chain for this seed is used, or the word pool cannot make one. Include chains players have seen, or try another seed.',
       }));
       return;
     }
@@ -187,7 +184,7 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
   const loadSeed = async () => {
     const s = seed;
     shown = SHOW;
-    if (!SEED_OK.test(s)) { instant = null; paintSeedList(); paintGrow(); return; }
+    if (!SEED_OK.test(s)) { instant = null; paintSeedList(); return; }
     const seq = ++loadSeq;
     instant = null; paintSeedList();
     try {
@@ -201,16 +198,6 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
     paintSeedList();
   };
   const loadSeedSoon = debounce(loadSeed, 350);
-
-  const approveSeed = async (btn) => {
-    btn.disabled = true;
-    try {
-      await api('seed_add', { word: seed });
-      toast(`${seed} is an approved seed.`);
-      if (instant) instant.approvedSeed = true;
-      paintSeedList();
-    } catch (err) { btn.disabled = false; toast(err.message, { tone: 'error' }); }
-  };
 
   const rank = () => {
     if (!SEED_OK.test(seed) || !instant) return;
@@ -266,7 +253,7 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
       if (!res) return;
       const items = pickedFrom(res);
       if (!items.length) {
-        mount(genList, emptyState({ title: 'No puzzles this time', body: 'Opus did not find unused chains it would recommend. Try another length, or grow the pool.' }));
+        mount(genList, emptyState({ title: 'No puzzles this time', body: 'Opus did not find unused chains it would recommend. Try another length or theme.' }));
         return;
       }
       genStatus.finish(`Opus picked ${plural(items.length, 'puzzle')}${theme ? ` for “${theme}”` : ''}. Use one to load it into the editor.`);
@@ -285,86 +272,10 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
     genStatusEl,
     genList);
 
-  // ── Grow the pool ──────────────────────────────────────────────────────────
-  const growBtn = button({ label: 'Suggest new pairs', icon: 'sparkles' });
-  const growStatusEl = h('div', { class: 'empty:hidden' });
-  const growStatus = aiStatus(growStatusEl);
-  const growIntro = h('div');
-  const growList = h('div', { class: 'grid gap-y-4 empty:hidden' });
-
-  const paintGrow = () => {
-    growBtn.disabled = growStatus.running || !SEED_OK.test(seed);
-  };
-
-  const review = async (row, phrase, status, btns) => {
-    btns.forEach((b) => { b.disabled = true; });
-    try {
-      await api('pair_review', { phrases: [phrase], status });
-      setPairStatus(phrase, status);
-      mount(row.actions, badge({ label: status === 'approved' ? 'Approved' : 'Rejected', tone: status === 'approved' ? 'brand' : 'neutral' }));
-      if (status === 'approved') { toast(`“${phrase}” is approved.`); ranked = null; loadSeed(); editor?.refreshLinks?.(); }
-    } catch (err) {
-      btns.forEach((b) => { b.disabled = false; });
-      toast(err.message, { tone: 'error' });
-    }
-  };
-
-  const suggest = () => {
-    if (!SEED_OK.test(seed)) return;
-    const s = seed;
-    aiTask(growStatus, {
-      kind: 'suggest_pairs', input: { seed: s },
-      label: `Opus is looking for pairs that would complete chains for ${s}…`,
-      buttons: [growBtn], retry: suggest,
-    }).then((res) => {
-      paintGrow();
-      if (!res) return;
-      const added = Array.isArray(res.added) ? res.added.filter((a) => a && a.phrase) : [];
-      const skipped = Array.isArray(res.skipped) ? res.skipped.length : 0;
-      if (!added.length) {
-        growStatus.finish(null);
-        mount(growList, emptyState({ title: 'No new pairs', body: `Opus did not find common phrases that would help ${s}${skipped ? `, apart from ${plural(skipped, 'phrase')} already in the word pool` : ''}.` }));
-        return;
-      }
-      growStatus.finish(`Opus suggested ${plural(added.length, 'pair')} for ${s}. ${added.length === 1 ? 'It is' : 'They are'} pending until you approve ${added.length === 1 ? 'it' : 'them'}.${skipped ? ` ${plural(skipped, 'other suggestion')} ${skipped === 1 ? 'was' : 'were'} already in the pool.` : ''}`);
-      mount(growList, h('ul', { role: 'list', class: 'grid' }, added.map((a) => {
-        const row = { actions: h('div', { class: 'flex shrink-0 items-center gap-x-2' }) };
-        const ok = button({ label: 'Approve', icon: 'check', size: 'sm', 'aria-label': `Approve “${a.phrase}”` });
-        const no = button({ label: 'Reject', variant: 'ghost', size: 'sm', 'aria-label': `Reject “${a.phrase}”` });
-        ok.addEventListener('click', () => review(row, a.phrase, 'approved', [ok, no]));
-        no.addEventListener('click', () => review(row, a.phrase, 'rejected', [ok, no]));
-        mount(row.actions, no, ok);
-        const unlocks = Number(a.unlocks);
-        return h('li', { class: 'flex flex-wrap items-start justify-between gap-x-4 gap-y-3 border-b border-zinc-950/5 py-4 first:pt-0 last:border-none dark:border-white/5' },
-          h('div', { class: 'grid min-w-0 flex-1 basis-60 gap-y-1' },
-            h('div', { class: 'flex flex-wrap items-baseline gap-x-3 gap-y-1' },
-              h('p', { class: 'font-mono text-base/6 font-semibold text-zinc-950 sm:text-sm/6 dark:text-white' }, a.phrase),
-              Number.isFinite(unlocks) && unlocks > 0 ? h('p', { class: 'text-base/6 text-zinc-500 tabular-nums sm:text-sm/6 dark:text-zinc-400' }, `Unlocks ${plural(unlocks, 'chain')}`) : null),
-            a.why ? h('p', { class: 'max-w-[65ch] text-base/6 text-pretty text-zinc-600 sm:text-sm/6 dark:text-zinc-300' }, a.why) : null),
-          row.actions);
-      })),
-      h('p', { class: 'text-base/6 text-zinc-500 sm:text-sm/6 dark:text-zinc-400' },
-        'Leave any you are unsure about. They wait in ',
-        h('a', { href: '#/pool?status=pending', class: 'font-medium text-zinc-950 underline decoration-zinc-950/20 underline-offset-2 hover:decoration-zinc-950/60 dark:text-white dark:decoration-white/30 dark:hover:decoration-white/70' }, 'Word pool'),
-        ' for anyone on the team to review.'));
-    });
-  };
-  growBtn.addEventListener('click', suggest);
-
-  mount(growIntro, muted('Opus proposes common phrases that would complete more chains for this seed. New pairs go to the word pool as pending and are never used until a person approves them.'));
-  const growPanel = h('div', { class: 'grid gap-y-6' },
-    growIntro,
-    h('div', { class: 'flex flex-wrap items-end gap-x-6 gap-y-5' },
-      field({ label: 'Seed', input: seedBox('grow-seed'), class: 'w-40' }),
-      growBtn),
-    growStatusEl,
-    growList);
-
   // ── tabs ───────────────────────────────────────────────────────────────────
   const TABS = [
     { key: 'seed', label: 'From a seed', panel: seedPanel },
     { key: 'generate', label: 'Generate', panel: genPanel },
-    { key: 'grow', label: 'Grow the pool', panel: growPanel },
   ];
   let tab = 'seed';
   const tabButtons = TABS.map((t) => {
@@ -400,20 +311,18 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
     for (const el of seedInputs) if (el !== from) el.value = v;
     ranked = null;
     loadSeedSoon();
-    paintGrow();
   }
 
   const el = h('section', { class: 'grid gap-y-6 border-t border-zinc-950/10 pt-8 dark:border-white/10', 'aria-labelledby': 'author-tools-title' },
     h('div', { class: 'grid gap-y-1' },
       h('h2', { id: 'author-tools-title', class: 'flex items-center gap-x-2 text-lg font-semibold text-balance text-zinc-950 sm:text-base dark:text-white' },
         iconEl('sparkles', 'size-4 shrink-0 fill-brand-600 dark:fill-brand-500'), 'Author tools'),
-      muted('Find a chain with help from Opus, Anthropic’s AI model. Every suggestion is built only from approved pairs in the word pool. Opus can propose new pairs, but they wait for a person to approve them.', 'max-w-[65ch]')),
+      muted('Find a chain with help from Opus, Anthropic’s AI model. Every suggestion is built only from approved pairs in the word pool, which the puzzle team curates.', 'max-w-[65ch]')),
     h('div', { class: '-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0' },
       h('div', { role: 'tablist', 'aria-label': 'Author tools', class: 'flex gap-x-6 border-b border-zinc-950/10 whitespace-nowrap dark:border-white/10' }, tabButtons)),
     TABS.map((t) => t.panelWrap));
 
   paintSeedList();
-  paintGrow();
   if (SEED_OK.test(seed)) loadSeed();
 
   return {

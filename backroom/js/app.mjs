@@ -39,7 +39,7 @@ const OWNER_ONLY = new Set(['/team', '/settings']);
 const ROLE_LABEL = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
 const ROLE_TONE = { owner: 'brand', editor: 'blue', viewer: 'neutral' };
 
-export const state = { me: null, org: null, unpublished: 0, poolPending: 0 };
+export const state = { me: null, org: null, unpublished: 0 };
 export const canEdit = (me = state.me) => me?.role === 'owner' || me?.role === 'editor';
 export const isOwner = (me = state.me) => me?.role === 'owner';
 
@@ -50,7 +50,7 @@ const NAV = [
   { href: '#/', label: 'Dashboard', icon: 'home', match: (p) => p === '/' },
   { href: '#/calendar', label: 'Calendar', icon: 'calendar-days', match: (p) => p.startsWith('/calendar') || p.startsWith('/day/') },
   { href: '#/puzzles', label: 'Puzzles', icon: 'puzzle-piece', match: (p) => p.startsWith('/puzzles') },
-  { href: '#/pool', label: 'Word pool', icon: 'queue-list', match: (p) => p.startsWith('/pool'), count: 'pool' },
+  { href: '#/pool', label: 'Word pool', icon: 'queue-list', match: (p) => p.startsWith('/pool') },
   { href: '#/analytics', label: 'Analytics', icon: 'chart-bar', match: (p) => p.startsWith('/analytics') },
   { href: '#/usage', label: 'Usage', icon: 'receipt-percent', match: (p) => p.startsWith('/usage') },
   { href: '#/sponsors', label: 'Sponsors', icon: 'megaphone', match: (p) => p.startsWith('/sponsors') },
@@ -64,15 +64,6 @@ const FOOTER_NAV = [
 ];
 
 const navLinks = new Set();
-// Pending-review counts shown on nav items (Word pool).
-const navCounts = new Set();
-const paintNavCount = (el) => {
-  const n = state.poolPending | 0;
-  el.hidden = n <= 0;
-  el.textContent = n > 99 ? '99+' : String(n);
-  el.title = n === 1 ? '1 item waiting for review' : `${n} items waiting for review`;
-};
-const renderNavCounts = () => { for (const el of navCounts) { if (!el.isConnected) navCounts.delete(el); else paintNavCount(el); } };
 const navItem = (item, onNavigate) => {
   const a = h('a', {
     href: item.href,
@@ -80,12 +71,7 @@ const navItem = (item, onNavigate) => {
     'on:click': () => onNavigate?.(),
   },
     iconEl(item.icon, 'size-4 shrink-0 fill-zinc-400 group-hover:fill-zinc-950 group-data-current:fill-zinc-950 dark:fill-zinc-500 dark:group-hover:fill-white dark:group-data-current:fill-white'),
-    h('span', { class: 'min-w-0 flex-1 truncate' }, item.label),
-    item.count ? (() => {
-      const c = h('span', { class: 'ml-auto shrink-0 rounded-md bg-amber-400/20 px-1.5 text-sm/5 font-medium text-amber-800 tabular-nums sm:text-xs/5 dark:bg-amber-400/10 dark:text-amber-400' });
-      navCounts.add(c); paintNavCount(c);
-      return c;
-    })() : null);
+    h('span', { class: 'truncate' }, item.label));
   a._match = item.match;
   navLinks.add(a);
   return a;
@@ -163,14 +149,7 @@ export const publishNow = async (btn) => {
   }
 };
 
-const MUTATING = new Set(['day_save', 'nod_save', 'puzzle_save', 'puzzle_archive', 'publish', 'pair_add', 'pair_review', 'seed_add', 'seed_review']);
-const setPoolPending = (pool) => {
-  if (!pool) return;
-  const n = (pool.pendingPairs ?? pool.pairs?.pending ?? 0) + (pool.pendingSeeds ?? pool.seeds?.pending ?? 0);
-  if (!Number.isFinite(n)) return;
-  state.poolPending = n | 0;
-  renderNavCounts();
-};
+const MUTATING = new Set(['day_save', 'nod_save', 'puzzle_save', 'puzzle_archive', 'publish']);
 let refreshTimer = null;
 const refreshBuild = () => {
   clearTimeout(refreshTimer);
@@ -178,8 +157,6 @@ const refreshBuild = () => {
 };
 window.addEventListener('br:api', (e) => {
   const { op, data } = e.detail || {};
-  if (op === 'dashboard' && data?.pool) setPoolPending(data.pool);
-  if (op === 'pool' && data?.counts) setPoolPending(data.counts);
   if (op === 'dashboard' && data?.build) { state.unpublished = data.build.unpublished | 0; renderBanner(); }
   else if (op === 'publish') { state.unpublished = 0; renderBanner(); }
   else if (MUTATING.has(op) && state.me) refreshBuild();
@@ -191,7 +168,6 @@ let renderSeq = 0;
 
 const renderShell = () => {
   navLinks.clear();
-  navCounts.clear();
   const menuBtn = button({ icon: 'bars-3', variant: 'ghost', 'aria-label': 'Open navigation', title: 'Open navigation', onClick: () => {
     sheet({
       label: 'Navigation',

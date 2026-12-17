@@ -6,8 +6,9 @@
 import { db, json, bad, oops, readJson, todayET, courseKey, cleanEmail, overLimit, DATE_RE } from '../lib/db.mjs';
 import { SCHEDULE } from '../lib/scheduledata.mjs';
 import { ensurePool, pairStatuses, loadEngine } from '../lib/pool.mjs';
-import { buildGraph, chainsForSeed, annotate, unlocksWith, PHRASE_RE } from '../lib/engine.mjs';
-import { KINDS as AI_KINDS, FLAGS as POOL_FLAGS, PRICES, CREDITS_PER_USD, checkInput as checkAiInput } from '../lib/ai-author.mjs';
+import { buildGraph, chainsForSeed, annotate } from '../lib/engine.mjs';
+import { FLAGS as POOL_FLAGS } from '../lib/pool-files.mjs';
+import { KINDS as AI_KINDS, LEGACY_KINDS, PRICES, CREDITS_PER_USD, checkInput as checkAiInput } from '../lib/ai-author.mjs';
 import {
   hashPassword, verifyPassword, burnPasswordCheck, secretEquals, tempPassword, settle,
   hasRole, publicMe, createSession, sessionStaff, revokeSession, revokeAllFor, audit, ROLES
@@ -28,7 +29,7 @@ const READ_OPS = new Set(['auth_logout', 'me', 'account_password', 'dashboard', 
   'pool', 'seed_chains', 'ai_job', 'ai_jobs', 'ai_usage']);
 const EDITOR_OPS = new Set(['day_save', 'nod_save', 'puzzle_save', 'puzzle_archive', 'publish',
   'sponsor_save', 'sponsor_archive', 'sponsorship_save', 'sponsorship_delete',
-  'pair_add', 'pair_review', 'seed_add', 'seed_review', 'ai_start']);
+  'ai_start']);
 const OWNER_OPS = new Set(['team', 'team_invite', 'team_update', 'team_remove', 'settings', 'settings_save', 'analytics_save', 'delete_player']);
 const BUILD_OPS = new Set(['build_data', 'freeze', 'refreeze']);
 
@@ -234,10 +235,6 @@ export default async (req) => {
           runwayOf(sql),
           lastPublishAt(sql),
         ]);
-        await ensurePool(sql);
-        const [poolCounts] = await sql`
-          select (select count(*)::int from pool_pairs where status = 'pending') as pairs,
-                 (select count(*)::int from pool_seeds where status = 'pending') as seeds`;
         const [{ unpublished }] = await sql`
           select count(*)::int as unpublished from schedule_days
           where updated_by is not null and (${lastPub}::timestamptz is null or updated_at > ${lastPub}::timestamptz)`;
@@ -254,7 +251,6 @@ export default async (req) => {
                   completion7: k.starts7 ? Math.min(1, +(k.rounds7 / k.starts7).toFixed(3)) : null,
                   nodClicks7: k.nod_clicks7 },
           plays14: plays, runway, upcoming, recent: recent.map(auditRow),
-          pool: { pendingPairs: poolCounts.pairs, pendingSeeds: poolCounts.seeds },
           build: { builtAt: SCHEDULE.builtAt || null, dbStatus: SCHEDULE.dbStatus || 'unknown',
                    lastPublishAt: lastPub, unpublished } });
       }
@@ -670,69 +666,61 @@ export default async (req) => {
       }
 
       // ── word pool + AI author ─────────────────────────────────────────────
+      // Read-only: the pool is curated in the repo (tools/POOL.md) and mirrored
+      // into the tables by ensurePool. Only approved entries are listed.
       case 'pool': {
         await ensurePool(sql);
         const tab = body.tab === 'seeds' ? 'seeds' : 'pairs';
-        const status = ['approved', 'pending', 'rejected'].includes(body.status) ? body.status : null;
-        const sort = ['az', 'familiarity', 'recent'].includes(body.sort) ? body.sort : 'az';
         const page = Math.max(0, Math.min(1000, Number.isInteger(Number(body.page)) ? Number(body.page) : 0));
         const PER = 100;
-        const [counts] = await sql`
-          select
-            (select count(*)::int from pool_pairs where status = 'approved') as pa,
-            (select count(*)::int from pool_pairs where status = 'pending') as pp,
-            (select count(*)::int from pool_pairs where status = 'rejected') as pr,
-            (select count(*)::int from pool_pairs where familiarity is not null) as prated,
-            (select count(*)::int from pool_seeds where status = 'approved') as sa,
-            (select count(*)::int from pool_seeds where status = 'pending') as sp,
-            (select count(*)::int from pool_seeds where status = 'rejected') as sr`;
-        const out = { ok: true, tab, page, perPage: PER,
-          counts: { pairs: { approved: counts.pa, pending: counts.pp, rejected: counts.pr, rated: counts.prated },
-                    seeds: { approved: counts.sa, pending: counts.sp, rejected: counts.sr } } };
-        const approvedPhrases = async () => (await sql`select phrase from pool_pairs where status = 'approved'`).map(r => r.phrase);
+        const [[counts], [sync]] = await Promise.all([
+          sql`select
+                (select count(*)::int from pool_pairs where status = 'approved') as pairs,
+                (select count(*)::int from pool_pairs where status = 'approved' and familiarity is not null) as rated,
+                (select count(*)::int from pool_pairs where status = 'approved' and cardinality(flags) > 0) as flagged,
+                (select count(*)::int from pool_seeds where status = 'approved') as seeds`,
+          sql`select value from org_settings where key = 'pool_sync'`,
+        ]);
+        const out = { ok: true, tab, page, perPage: PER, syncedAt: sync?.value?.at || null,
+          counts: { pairs: { approved: counts.pairs, rated: counts.rated, flagged: counts.flagged },
+                    seeds: { approved: counts.seeds } } };
         if (tab === 'pairs') {
           const q = String(body.q ?? '').toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 21);
-          const flag = POOL_FLAGS.includes(body.flag) ? body.flag : null;
+          const flag = POOL_FLAGS.includes(body.flag) ? body.flag : body.flag === 'none' ? 'none' : null;
+          const fam = ['1', '2', '3', '4', '5'].includes(String(body.fam)) ? Number(body.fam) : body.fam === 'unrated' ? 0 : null;
+          const sort = ['az', 'familiarity', 'least'].includes(body.sort) ? body.sort : 'az';
           const like = q ? '%' + q + '%' : null;
-          const [{ total }] = await sql`
-            select count(*)::int as total from pool_pairs
-            where (${status}::text is null or status = ${status}) and (${like}::text is null or phrase like ${like})
-              and (${flag}::text is null or ${flag} = any(flags))`;
-          const rows = await sql`
-            select p.phrase, p.status, p.source, p.familiarity, p.flags, p.note, p.created_at, s.name as proposed_by
-            from pool_pairs p left join staff s on s.id = p.proposed_by
-            where (${status}::text is null or p.status = ${status}) and (${like}::text is null or p.phrase like ${like})
-              and (${flag}::text is null or ${flag} = any(p.flags))
-            order by
-              case when ${sort} = 'familiarity' then coalesce(p.familiarity, 0) end desc nulls last,
-              case when ${sort} = 'recent' then p.created_at end desc nulls last,
-              p.phrase
-            limit ${PER}::int offset ${page * PER}::int`;
-          let graph = null, seeds = null;
-          if (rows.some(r => r.status !== 'approved')) {
-            graph = buildGraph(await approvedPhrases());
-            seeds = (await sql`select word from pool_seeds where status = 'approved'`).map(r => r.word);
-          }
+          const where = sql`status = 'approved' and (${like}::text is null or phrase like ${like})
+            and (${flag}::text is null or (${flag} = 'none' and cardinality(flags) = 0) or ${flag} = any(flags))
+            and (${fam}::int is null or (${fam} = 0 and familiarity is null) or familiarity = ${fam})`;
+          const [[{ total }], rows] = await Promise.all([
+            sql`select count(*)::int as total from pool_pairs where ${where}`,
+            sql`select phrase, familiarity, flags, rated_at from pool_pairs where ${where}
+                order by
+                  case when ${sort} = 'familiarity' then familiarity end desc nulls last,
+                  case when ${sort} = 'least' then familiarity end asc nulls last,
+                  phrase
+                limit ${PER}::int offset ${page * PER}::int`,
+          ]);
           out.total = total;
-          out.items = rows.map(r => ({ phrase: r.phrase, status: r.status, source: r.source, familiarity: r.familiarity ?? null,
-            flags: r.flags || [], note: r.note ?? null, proposedBy: r.proposed_by || null, createdAt: r.created_at,
-            ...(graph && r.status !== 'approved' ? { unlocks: unlocksWith(graph, r.phrase, seeds) } : {}) }));
+          out.items = rows.map(r => ({ phrase: r.phrase, familiarity: r.familiarity ?? null, flags: r.flags || [],
+            ratedAt: r.rated_at ? new Date(r.rated_at).toISOString().slice(0, 10) : null }));
         } else {
           const q = norm(body.q).replace(/[^A-Z]/g, '').slice(0, 5);
-          const like = q ? '%' + q + '%' : null;
-          const [{ total }] = await sql`
-            select count(*)::int as total from pool_seeds
-            where (${status}::text is null or status = ${status}) and (${like}::text is null or word like ${like})`;
-          const rows = await sql`
-            select p.word, p.status, p.source, p.note, p.created_at, s.name as proposed_by
-            from pool_seeds p left join staff s on s.id = p.proposed_by
-            where (${status}::text is null or p.status = ${status}) and (${like}::text is null or p.word like ${like})
-            order by case when ${sort} = 'recent' then p.created_at end desc nulls last, p.word
-            limit ${PER}::int offset ${page * PER}::int`;
-          const graph = buildGraph(await approvedPhrases());
-          out.total = total;
-          out.items = rows.map(r => ({ word: r.word, status: r.status, source: r.source, note: r.note ?? null,
-            proposedBy: r.proposed_by || null, createdAt: r.created_at, chains: chainsForSeed(graph, r.word).length }));
+          const length = [3, 4, 5].includes(Number(body.length)) ? Number(body.length) : null;
+          const sort = ['az', 'chains', 'fewest'].includes(body.sort) ? body.sort : 'az';
+          const [pairs, seeds] = await Promise.all([
+            sql`select phrase from pool_pairs where status = 'approved'`,
+            sql`select word from pool_seeds where status = 'approved' order by word`,
+          ]);
+          const graph = buildGraph(pairs.map(r => r.phrase));
+          let items = seeds.map(r => r.word)
+            .filter(w => (!q || w.includes(q)) && (!length || w.length === length))
+            .map(word => ({ word, chains: chainsForSeed(graph, word).length }));
+          if (sort === 'chains') items.sort((a, b) => b.chains - a.chains || (a.word < b.word ? -1 : 1));
+          if (sort === 'fewest') items.sort((a, b) => a.chains - b.chains || (a.word < b.word ? -1 : 1));
+          out.total = items.length;
+          out.items = items.slice(page * PER, page * PER + PER);
         }
         return json(out);
       }
@@ -745,70 +733,6 @@ export default async (req) => {
         const chains = body.includeUsed ? all : all.filter(c => !c.inPool && !c.served);
         return json({ ok: true, seed, approvedSeed: E.seedStatus.get(seed) === 'approved',
                       seedStatus: E.seedStatus.get(seed) || null, total: all.length, chains });
-      }
-
-      case 'pair_add': {
-        await ensurePool(sql);
-        const phrase = String(body.phrase ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-        if (!PHRASE_RE.test(phrase)) return bad('A pair is two words of 2 to 10 letters, like "snake oil".');
-        const note = cleanText(body.note, 300) || null;
-        const [row] = await sql`
-          insert into pool_pairs (phrase, status, source, note, proposed_by, reviewed_by, reviewed_at)
-          values (${phrase}, 'approved', 'editor', ${note}, ${me.id}::bigint, ${me.id}::bigint, now())
-          on conflict (phrase) do update set status = 'approved', note = coalesce(excluded.note, pool_pairs.note),
-            reviewed_by = excluded.reviewed_by, reviewed_at = now()
-          returning phrase, status, source, familiarity, flags, note, created_at, (xmax = 0) as inserted`;
-        await audit(sql, me, 'pool.pair_add', phrase, { note, existing: !row.inserted || undefined });
-        return json({ ok: true, pair: { phrase: row.phrase, status: row.status, source: row.source,
-          familiarity: row.familiarity ?? null, flags: row.flags || [], note: row.note ?? null, createdAt: row.created_at } });
-      }
-
-      case 'pair_review': {
-        await ensurePool(sql);
-        const status = ['approved', 'rejected'].includes(body.status) ? body.status : null;
-        if (!status) return bad('Status must be approved or rejected.');
-        const list = [...new Set((Array.isArray(body.phrases) ? body.phrases : []).map(p => String(p ?? '').trim().toLowerCase()))]
-          .filter(p => PHRASE_RE.test(p));
-        if (!list.length) return bad('Pick at least one pair.');
-        if (list.length > 200) return bad('Review 200 pairs at a time at most.');
-        const rows = await sql`
-          update pool_pairs set status = ${status}, reviewed_by = ${me.id}::bigint, reviewed_at = now()
-          where phrase in (select jsonb_array_elements_text(${JSON.stringify(list)}::jsonb)) returning phrase`;
-        await audit(sql, me, 'pool.pair_review', `${rows.length} pair${rows.length === 1 ? '' : 's'}`,
-          { status, phrases: rows.map(r => r.phrase).slice(0, 200) });
-        return json({ ok: true, status, updated: rows.length, phrases: rows.map(r => r.phrase) });
-      }
-
-      case 'seed_add': {
-        await ensurePool(sql);
-        const word = norm(body.word);
-        if (!SEED_RE.test(word)) return bad('Seeds are 3 to 5 letters, A to Z.');
-        const note = cleanText(body.note, 300) || null;
-        const [row] = await sql`
-          insert into pool_seeds (word, status, source, note, proposed_by, reviewed_by, reviewed_at)
-          values (${word}, 'approved', 'editor', ${note}, ${me.id}::bigint, ${me.id}::bigint, now())
-          on conflict (word) do update set status = 'approved', note = coalesce(excluded.note, pool_seeds.note),
-            reviewed_by = excluded.reviewed_by, reviewed_at = now()
-          returning word, status, source, note, created_at, (xmax = 0) as inserted`;
-        await audit(sql, me, 'pool.seed_add', word, { note, existing: !row.inserted || undefined });
-        const graph = buildGraph((await sql`select phrase from pool_pairs where status = 'approved'`).map(r => r.phrase));
-        return json({ ok: true, seed: { word: row.word, status: row.status, source: row.source, note: row.note ?? null,
-          createdAt: row.created_at, chains: chainsForSeed(graph, row.word).length } });
-      }
-
-      case 'seed_review': {
-        await ensurePool(sql);
-        const status = ['approved', 'rejected'].includes(body.status) ? body.status : null;
-        if (!status) return bad('Status must be approved or rejected.');
-        const list = [...new Set((Array.isArray(body.words) ? body.words : []).map(norm))].filter(w => SEED_RE.test(w));
-        if (!list.length) return bad('Pick at least one seed.');
-        if (list.length > 200) return bad('Review 200 seeds at a time at most.');
-        const rows = await sql`
-          update pool_seeds set status = ${status}, reviewed_by = ${me.id}::bigint, reviewed_at = now()
-          where word in (select jsonb_array_elements_text(${JSON.stringify(list)}::jsonb)) returning word`;
-        await audit(sql, me, 'pool.seed_review', `${rows.length} seed${rows.length === 1 ? '' : 's'}`,
-          { status, words: rows.map(r => r.word) });
-        return json({ ok: true, status, updated: rows.length, words: rows.map(r => r.word) });
       }
 
       case 'ai_start': {
@@ -871,7 +795,7 @@ export default async (req) => {
       case 'ai_usage': {
         const from = validDate(body.from) ? body.from : null, to = validDate(body.to) ? body.to : null;
         const staffId = Number.isSafeInteger(Number(body.staff)) && Number(body.staff) > 0 ? Number(body.staff) : null;
-        const kind = AI_KINDS.includes(body.kind) ? body.kind : null;
+        const kind = AI_KINDS.includes(body.kind) || LEGACY_KINDS.includes(body.kind) ? body.kind : null;
         const page = Math.max(0, Math.min(10000, Number.isInteger(Number(body.page)) ? Number(body.page) : 0));
         const PER = 100;
         const et = sql`(c.created_at at time zone 'America/New_York')::date`;
@@ -1038,7 +962,7 @@ export default async (req) => {
   }
 };
 
-const notApprovedMsg = l => `“${l}” isn't an approved pair yet. Approve it in Word pool first.`;
+const notApprovedMsg = l => `“${l}” isn't in the word pool. Ask the puzzle team to add it.`;
 /** Links (of those given) that are not approved pairs in the pool. */
 async function unapprovedLinks(sql, links) {
   await ensurePool(sql);

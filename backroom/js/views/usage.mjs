@@ -77,7 +77,7 @@ const s = (tag, attrs = {}, ...kids) => {
 const creditsChart = (days) => {
   const n = days.length;
   const total = days.reduce((a, d) => a + n0(d.credits), 0);
-  if (!n || !total) return emptyState({ title: 'No AI use in the last 30 days', body: 'Credits show up here once someone uses Author tools, Build with AI or Word pool.' });
+  if (!n || !total) return emptyState({ title: 'No AI use in the last 30 days', body: 'Credits show up here once someone uses Author tools or Build with AI.' });
   const peak = Math.max(...days.map((d) => n0(d.credits)));
   const top = niceMax(peak);
   const ticks = [top, top / 2, 0];

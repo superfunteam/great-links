@@ -179,5 +179,19 @@ best-scoring chain per seed, ranked by how familiar the links are.
 node tools/chain-finder.mjs
 ```
 
-Add pairs to `tools/pairs.txt` to widen the search. It only proposes candidates — the results
-still need a human to throw out the ones nobody actually says.
+It only proposes candidates — the results still need a human to throw out the ones nobody
+actually says.
+
+## The word pool
+
+`tools/pairs.txt` (approved pairs), `tools/seeds.txt` (approved seeds) and
+`tools/pair-ratings.tsv` (familiarity and flags) are the word pool every puzzle, and the
+Backroom's AI author, is built from. They are curated locally with `tools/pool.mjs`, which
+exports work for a person or a Claude Code agent to judge and strictly validates what comes
+back; it never calls an AI service. Changes ship with the site: on the next deploy the
+Backroom mirrors the files into its database, and its Word pool page is read-only. See
+[`tools/POOL.md`](tools/POOL.md) for the workflow, the rules and the commands.
+
+```bash
+node tools/pool.mjs stats
+```

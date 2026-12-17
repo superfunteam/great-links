@@ -11,11 +11,15 @@ import {
 } from '../netlify/lib/sponsors.mjs';
 import { TRACKING, AREAS } from '../netlify/lib/tracking.mjs';
 import { readFileSync } from 'node:fs';
-import { buildGraph, chainsForSeed, nearMisses, fillable, annotate, makeContext, diverse, unlocksWith, hasPhrase, PHRASE_RE } from '../netlify/lib/engine.mjs';
+import { buildGraph, chainsForSeed, nearMisses, fillable, annotate, makeContext, diverse, unlocksWith, hasPhrase, openSlots, isPlainPlural, PHRASE_RE } from '../netlify/lib/engine.mjs';
 import {
-  validatePicks, validateCourse, validateSuggest, validateRatings, validateScout, checkInput, pairContext,
-  costOf, tokensOf, PRICES, CREDITS_PER_USD, SCHEMA, KINDS as AI_KINDS
+  validatePicks, validateCourse, checkInput, costOf, tokensOf, PRICES, CREDITS_PER_USD, SCHEMA, SYSTEM, KINDS as AI_KINDS
 } from '../netlify/lib/ai-author.mjs';
+import {
+  parsePairs, parseSeeds, badLines, addToList, isCanonical, serialiseList, parseTsv, parseFlags, checkRating,
+  parseRatings, serialiseRatings, parseProposals, serialiseProposals, checkPairProposal, checkSeedProposal, mirrorPool,
+  RATINGS_HEADER, FLAGS as POOL_FLAGS
+} from '../netlify/lib/pool-files.mjs';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('  ok  ' + name); };
@@ -377,47 +381,19 @@ t('garbage picks -> empty', () => { assert.deepEqual(validatePicks(null, cands).
   t('course: day rules apply (shared link)', () => assert.ok(validateCourse({ holes: [0, 1, 2, 4, 5], names: ['A'] }, cc, { date, quota: 1 }).errors.some(e => /move on|MOVE/.test(e))));
   t('course: names over 40 rejected', () => assert.ok(validateCourse({ holes: [0, 1, 2, 3, 4], names: ['x'.repeat(41)] }, cc, { date, quota: 1 }).errors.length));
 }
-t('suggest: choose only from offered, propose only allowed shapes', () => {
-  const existing = new Set(approved);
-  const pc = pairContext(G, 'SOFT', existing);
-  const offered = pc.misses[0].phrase;
-  const left = [...pc.lefts.keys()][0].toLowerCase();
-  const r = validateSuggest({
-    choose: [{ phrase: offered, why: 'yes' }, { phrase: 'made up words', why: '' }, { phrase: 'banana split', why: '' }],
-    propose: [{ phrase: `${left} tzzz`, why: 'shape A' }, { phrase: 'zebra crossing', why: 'wrong shape' }, { phrase: 'snake oil', why: 'exists' }],
-  }, { seed: 'SOFT' }, pc, { graph: G, existing });
-  assert.deepEqual(r.items.map(x => x.phrase), [offered, `${left} tzzz`]);
-  assert.ok(r.skipped.some(x => x.phrase === 'banana split' && x.reason === 'not offered'));
-  assert.ok(r.skipped.some(x => x.phrase === 'zebra crossing'));
-});
-t('suggest from a word: WORD x with the letter only', () => {
-  const r = validateSuggest({ choose: [], propose: [{ phrase: 'snake pit', why: '' }, { phrase: 'snake eyes', why: '' }, { phrase: 'pit snake', why: '' }] },
-    { word: 'SNAKE', letter: 'P' }, null, { graph: buildGraph([]), existing: new Set() });
-  assert.deepEqual(r.items.map(x => x.phrase), ['snake pit']);
-});
-t('suggest: at most 10 proposals', () => {
-  const propose = Array.from({ length: 14 }, (_, k) => ({ phrase: 'snake p' + 'abcdefghijklmn'[k] + 'x', why: '' }));
-  assert.equal(validateSuggest({ choose: [], propose }, { word: 'SNAKE', letter: 'P' }, null, { graph: buildGraph([]), existing: new Set() }).items.length, 10);
-});
-t('ratings: in batch, 1-5, known flags only', () => {
-  const r = validateRatings({ ratings: [{ phrase: 'hot dog', familiarity: 5, flags: ['brand', 'made_up'] }, { phrase: 'hot dog', familiarity: 1, flags: [] },
-    { phrase: 'not asked', familiarity: 3, flags: [] }, { phrase: 'snake oil', familiarity: 9, flags: [] }] }, ['hot dog', 'snake oil']);
-  assert.deepEqual(r.ratings, [{ phrase: 'hot dog', familiarity: 5, flags: ['brand'] }]);
-  assert.deepEqual(r.missing, ['snake oil']);
-});
-t('scout: listed words only', () => {
-  const r = validateScout({ picks: [{ word: 'cat', why: 'pet' }, { word: 'XYZZY', why: '' }, { word: 'CAT', why: 'dup' }] }, [{ word: 'CAT', chains: 4 }], { limit: 5 });
-  assert.deepEqual(r, [{ word: 'CAT', chains: 4, why: 'pet' }]);
-});
 t('job input checks', () => {
   assert.ok(checkInput('seed_chains', { seed: 'soft' }).input);
   assert.ok(checkInput('seed_chains', { seed: 'so' }).error);
   assert.equal(checkInput('generate_puzzle', {}).input.count, 6);
   assert.ok(checkInput('generate_puzzle', { count: 11 }).error);
   assert.ok(checkInput('generate_course', { date: '2026-02-30' }).error);
-  assert.ok(checkInput('suggest_pairs', { word: 'snake', letter: 'p' }).input);
-  assert.ok(checkInput('rate_pairs', { limit: 1501 }).error);
+  for (const gone of ['suggest_pairs', 'rate_pairs', 'scout_seeds']) assert.ok(checkInput(gone, {}).error, gone);
   assert.ok(checkInput('nope', {}).error);
+});
+t('backroom AI kinds are puzzle creation only', () => {
+  assert.deepEqual(AI_KINDS, ['seed_chains', 'generate_puzzle', 'generate_course']);
+  assert.deepEqual(Object.keys(SCHEMA).sort(), [...AI_KINDS].sort());
+  assert.deepEqual(Object.keys(SYSTEM).sort(), [...AI_KINDS].sort());
 });
 t('every kind has a strict schema', () => {
   for (const k of AI_KINDS) {
@@ -425,6 +401,185 @@ t('every kind has a strict schema', () => {
                         if (s.type === 'array') walk(s.items); };
     walk(SCHEMA[k]);
   }
+});
+
+console.log('word pool files');
+t('pairs/seeds lists: normalised, sorted, unique, invalid skipped', () => {
+  assert.deepEqual(parsePairs('snake oil\nHot  Dog\nsnake oil\n\nair conditioner\nx y\n'), ['hot dog', 'snake oil']);
+  assert.deepEqual(parseSeeds('soft\nMOB\nab\nSOFT\n'), ['MOB', 'SOFT']);
+  assert.deepEqual(badLines('snake oil\nair conditioner\n\n', 'pairs').map(b => b.line), [2]);
+  assert.equal(serialiseList(['snake oil', 'hot dog', 'hot dog']), 'hot dog\nsnake oil\n');
+});
+t('addToList keeps every existing line and sorts', () => {
+  assert.equal(addToList('air conditioner\nsnake oil\n', ['Hot Dog', 'snake oil']), 'air conditioner\nhot dog\nsnake oil\n');
+  assert.equal(addToList('', ['mob'], 'seeds'), 'MOB\n');
+  assert.ok(isCanonical('air conditioner\nhot dog\nsnake oil\n'));
+  assert.ok(!isCanonical('snake oil\nhot dog\n'));
+  assert.ok(isCanonical(readFileSync(new URL('./pairs.txt', import.meta.url), 'utf8')));
+  assert.ok(isCanonical(readFileSync(new URL('./seeds.txt', import.meta.url), 'utf8'), 'seeds'));
+});
+t('tsv: header, comments, blanks, extra columns', () => {
+  const { rows, errors } = parseTsv('a\tb\n# note\n\nx\ty\nonly\nq\tw\te\n', ['a', 'b']);
+  assert.deepEqual(rows.map(r => [r.a, r.b, r.line]), [['x', 'y', 4], ['only', '', 5]]);
+  assert.equal(errors.length, 1); assert.equal(errors[0].line, 6);
+});
+t('flags: allowed set only, sorted', () => {
+  assert.deepEqual(parseFlags('regional, obscure,regional'), ['obscure', 'regional']);
+  assert.deepEqual(parseFlags(''), []);
+  assert.equal(parseFlags('obscure,madeup'), null);
+  assert.deepEqual(POOL_FLAGS, ['obscure', 'regional', 'offensive', 'ambiguous', 'brand', 'not_a_phrase']);
+});
+t('checkRating', () => {
+  assert.deepEqual(checkRating({ phrase: ' Hot Dog ', familiarity: '5', flags: '' }), { phrase: 'hot dog', familiarity: 5, flags: [] });
+  assert.ok(checkRating({ phrase: 'hot dog', familiarity: '6', flags: '' }).error);
+  assert.ok(checkRating({ phrase: 'hot dog', familiarity: '4.5', flags: '' }).error);
+  assert.ok(checkRating({ phrase: 'hotdog', familiarity: '4', flags: '' }).error);
+  assert.ok(checkRating({ phrase: 'hot dog', familiarity: '4', flags: 'spicy' }).error);
+});
+t('ratings tsv round-trip', () => {
+  const text = 'phrase\tfamiliarity\tflags\tmodel\trated\n' +
+    'snake oil\t4\t\tclaude-code\t2026-12-17\n' +
+    'bush league\t3\tregional,obscure\tfable-5.2 via claude code\t2026-12-16\n' +
+    'hot dog\t5\t\t\t\n' +
+    'bad row\t9\t\tx\t2026-12-17\n' +
+    'snake oil\t5\t\tclaude-code\t2026-12-18\n';                 // later line wins
+  const { ratings, errors } = parseRatings(text);
+  assert.equal(errors.length, 1);
+  assert.deepEqual(ratings.get('snake oil'), { phrase: 'snake oil', familiarity: 5, flags: [], model: 'claude-code', rated: '2026-12-18' });
+  assert.deepEqual(ratings.get('bush league').flags, ['obscure', 'regional']);
+  const out = serialiseRatings(ratings);
+  assert.equal(out.split('\n')[0], RATINGS_HEADER.join('\t'));
+  assert.deepEqual(out.trim().split('\n').slice(1).map(l => l.split('\t')[0]), ['bush league', 'hot dog', 'snake oil']);
+  assert.equal(serialiseRatings(parseRatings(out).ratings), out);           // stable
+  assert.ok(out.includes('bush league\t3\tobscure,regional\tfable-5.2 via claude code\t2026-12-16'));
+  assert.equal(serialiseRatings(new Map()), 'phrase\tfamiliarity\tflags\tmodel\trated\n');
+});
+t('ratings: tabs and newlines in fields cannot break rows', () => {
+  const m = new Map([['hot dog', { phrase: 'hot dog', familiarity: 5, flags: [], model: 'a\tb\nc', rated: '2026-12-17' }]]);
+  const out = serialiseRatings(m);
+  assert.equal(out.trim().split('\n').length, 2);
+  assert.equal(parseRatings(out).ratings.get('hot dog').model, 'a b c');
+});
+t('proposals tsv round-trip', () => {
+  const pairs = new Map([['line left', { phrase: 'line left', why: 'as in "left behind"', unlocks: 68, model: 'claude-code', proposed: '2026-12-17' }],
+                         ['bus stop', { phrase: 'bus stop', why: '', unlocks: 0, model: 'x', proposed: '2026-12-17' }]]);
+  const pt = serialiseProposals(pairs, 'pairs');
+  assert.equal(pt.split('\n')[0], 'phrase\twhy\tunlocks\tmodel\tproposed');
+  assert.equal(pt.split('\n')[1].split('\t')[0], 'bus stop');
+  const back = parseProposals(pt, 'pairs');
+  assert.deepEqual(back.errors, []); assert.deepEqual(back.items.get('line left'), pairs.get('line left'));
+  assert.equal(serialiseProposals(back.items, 'pairs'), pt);
+  const seeds = new Map([['CURB', { word: 'CURB', why: 'everyday', chains: 42, model: 'claude-code', proposed: '2026-12-17' }]]);
+  const st = serialiseProposals(seeds, 'seeds');
+  assert.equal(st, 'word\twhy\tchains\tmodel\tproposed\nCURB\teveryday\t42\tclaude-code\t2026-12-17\n');
+  assert.deepEqual(parseProposals(st, 'seeds').items.get('CURB'), seeds.get('CURB'));
+  assert.equal(parseProposals('word\twhy\tchains\tmodel\tproposed\nab\tx\t1\tm\t2026-12-17\n', 'seeds').errors.length, 1);
+});
+
+console.log('word pool mirror');
+{
+  const ratings = parseRatings('phrase\tfamiliarity\tflags\tmodel\trated\nsnake oil\t4\tregional\tm\t2026-12-17\nhot dog\t5\t\tm\t2026-12-16\n').ratings;
+  const repo = { pairs: ['hot dog', 'snake oil', 'time out'], seeds: ['MOB', 'SOFT'], ratings };
+  t('empty db: everything inserted as approved, with ratings', () => {
+    const plan = mirrorPool(repo, { pairs: [], seeds: [] });
+    assert.deepEqual(plan.pairs, [
+      { phrase: 'hot dog', status: 'approved', familiarity: 5, flags: [], rated: '2026-12-16' },
+      { phrase: 'snake oil', status: 'approved', familiarity: 4, flags: ['regional'], rated: '2026-12-17' },
+      { phrase: 'time out', status: 'approved', familiarity: null, flags: [], rated: null }]);
+    assert.deepEqual(plan.seeds, [{ word: 'MOB', status: 'approved' }, { word: 'SOFT', status: 'approved' }]);
+    assert.equal(plan.counts.pairsAdded, 3); assert.equal(plan.counts.seedsAdded, 2);
+  });
+  t('in sync: nothing to do (timestamps compare by date)', () => {
+    const db = { pairs: [
+      { phrase: 'hot dog', status: 'approved', familiarity: 5, flags: [], rated_at: new Date('2026-12-16T00:00:00Z') },
+      { phrase: 'snake oil', status: 'approved', familiarity: 4, flags: ['regional'], rated_at: '2026-12-17T00:00:00.000Z' },
+      { phrase: 'time out', status: 'approved', familiarity: null, flags: [], rated_at: null },
+      { phrase: 'old pair', status: 'rejected', familiarity: null, flags: [], rated_at: null }],
+      seeds: [{ word: 'MOB', status: 'approved' }, { word: 'SOFT', status: 'approved' }, { word: 'GONE', status: 'rejected' }] };
+    const plan = mirrorPool(repo, db);
+    assert.deepEqual(plan.pairs, []); assert.deepEqual(plan.seeds, []);
+  });
+  t('rows not in the repo become rejected and are kept; repo rows come back approved', () => {
+    const db = { pairs: [
+      { phrase: 'hot dog', status: 'rejected', familiarity: 5, flags: [], rated_at: '2026-12-16T00:00:00Z' },   // re-added in the repo
+      { phrase: 'ai idea', status: 'pending', familiarity: null, flags: [], rated_at: null },                     // never approved
+      { phrase: 'cut pair', status: 'approved', familiarity: 3, flags: [], rated_at: '2026-12-01T00:00:00Z' }], // removed from the repo
+      seeds: [{ word: 'MOB', status: 'pending' }, { word: 'CUT', status: 'approved' }, { word: 'OLD', status: 'rejected' }] };
+    const plan = mirrorPool(repo, db);
+    const by = new Map(plan.pairs.map(p => [p.phrase, p]));
+    assert.equal(by.get('hot dog').status, 'approved');
+    assert.equal(by.get('ai idea').status, 'rejected');
+    assert.deepEqual(by.get('cut pair'), { phrase: 'cut pair', status: 'rejected', familiarity: null, flags: [], rated: null });
+    assert.equal(by.get('snake oil').status, 'approved'); assert.equal(by.get('time out').status, 'approved');
+    assert.deepEqual(plan.seeds, [{ word: 'MOB', status: 'approved' }, { word: 'CUT', status: 'rejected' }, { word: 'SOFT', status: 'approved' }]);
+    assert.equal(plan.counts.pairsRejected, 2); assert.equal(plan.counts.pairsApproved, 1); assert.equal(plan.counts.pairsAdded, 2);
+  });
+  t('ratings follow the file: changed, added and removed', () => {
+    const db = { pairs: [
+      { phrase: 'hot dog', status: 'approved', familiarity: 3, flags: ['brand'], rated_at: '2026-11-01T00:00:00Z' },
+      { phrase: 'snake oil', status: 'approved', familiarity: null, flags: [], rated_at: null },
+      { phrase: 'time out', status: 'approved', familiarity: 2, flags: [], rated_at: '2026-11-01T00:00:00Z' }], seeds: [] };
+    const plan = mirrorPool({ ...repo, seeds: [] }, db);
+    assert.deepEqual(plan.pairs, [
+      { phrase: 'hot dog', status: 'approved', familiarity: 5, flags: [], rated: '2026-12-16' },
+      { phrase: 'snake oil', status: 'approved', familiarity: 4, flags: ['regional'], rated: '2026-12-17' },
+      { phrase: 'time out', status: 'approved', familiarity: null, flags: [], rated: null }]);
+    assert.equal(plan.counts.ratingsChanged, 3); assert.equal(plan.counts.pairsRejected, 0);
+  });
+  t('mirror of the real repo files is consistent', () => {
+    const pairs = parsePairs(readFileSync(new URL('./pairs.txt', import.meta.url), 'utf8'));
+    const seeds = parseSeeds(readFileSync(new URL('./seeds.txt', import.meta.url), 'utf8'));
+    const { ratings, errors } = parseRatings(readFileSync(new URL('./pair-ratings.tsv', import.meta.url), 'utf8'));
+    assert.deepEqual(errors, []);
+    const plan = mirrorPool({ pairs, seeds, ratings }, { pairs: [], seeds: [] });
+    assert.equal(plan.pairs.length, pairs.length); assert.equal(plan.seeds.length, seeds.length);
+    assert.ok(plan.pairs.every(p => p.status === 'approved' && PHRASE_RE.test(p.phrase)));
+    for (const f of ['pairs-rejected.txt', 'seeds-rejected.txt']) {
+      const list = f.startsWith('pairs') ? parsePairs(readFileSync(new URL('./' + f, import.meta.url), 'utf8'))
+        : parseSeeds(readFileSync(new URL('./' + f, import.meta.url), 'utf8'));
+      const approved = new Set(f.startsWith('pairs') ? pairs : seeds);
+      assert.ok(!list.some(x => approved.has(x)), `${f} overlaps the approved list`);
+    }
+  });
+}
+
+console.log('word pool proposals');
+t('openSlots: words that end/start a run', () => {
+  const { lefts, rights } = openSlots(G, 'SOFT');
+  for (const [w] of lefts) assert.ok(chainsForSeed(buildGraph([...approved, `${w.toLowerCase()} tzzz`]), 'SOFT').some(c => c.words[3] === 'TZZZ'));
+  for (const [w] of rights) assert.ok(chainsForSeed(buildGraph([...approved, `szzz ${w.toLowerCase()}`]), 'SOFT').some(c => c.words[0] === 'SZZZ'));
+});
+t('pair proposals: near miss, open slots, word+letter; everything else refused', () => {
+  const known = new Set(approved);
+  const misses = nearMisses(G, 'SOFT', { limit: 20, exclude: known });
+  const { lefts, rights } = openSlots(G, 'SOFT');
+  const ctx = [{ type: 'seed', seed: 'SOFT', misses, lefts: [...lefts], rights: [...rights] }, { type: 'word', word: 'SNAKE', letter: 'P' }];
+  const left = [...lefts.keys()][0].toLowerCase(), right = [...rights.keys()][0].toLowerCase();
+  const ok = p => checkPairProposal(p, ctx, { graph: G, known });
+  assert.ok(ok(misses[0].phrase).fit);
+  assert.match(ok(`${left} tzzz`).fit, /last word/);
+  assert.match(ok(`szzz ${right}`).fit, /first word/);
+  assert.match(ok('Snake  Pzzz').fit, /snake/);
+  assert.match(ok('snake oil').error, /already/);
+  assert.match(ok('zebra crossing').error, /does not fit/);
+  assert.match(ok(`${left} qzzz`).error, /does not fit/);              // right slot, wrong letter
+  assert.match(ok('snake xzzz').error, /does not fit/);
+  assert.match(ok('snake').error, /two/);
+  assert.match(ok('tzzz tzzz').error, /same word/);
+  const k2 = new Set([...known, misses[0].phrase]);                   // proposed or rejected already
+  assert.match(checkPairProposal(misses[0].phrase, ctx, { graph: G, known: k2 }).error, /already/);
+});
+t('seed proposals: dictionary, plural, known, fillable', () => {
+  const dict = new Set(['SOFT', 'SOFTS', 'MOB', 'QZX', 'BOSS']);
+  const known = new Set(['MOB']);
+  const ok = w => checkSeedProposal(w, { graph: G, dict, known });
+  assert.ok(ok('soft').chains >= 2);
+  assert.match(ok('SOFTS').error, /plural/);
+  assert.ok(!isPlainPlural('BOSS', dict));
+  assert.match(ok('MOB').error, /already/);
+  assert.match(ok('QZX').error, /chain/);
+  assert.match(ok('ZZZZ').error, /words.txt/);
+  assert.match(ok('TOOLONG').error, /3 to 5/);
 });
 
 console.log('AI cost estimates');

@@ -1,11 +1,14 @@
 {
   "name": "great-links",
   "version": "1.0.0",
-  "description": "Great Links — a daily word-chain golf game",
+  "description": "Great Links \u2014 a daily word-chain golf game",
   "scripts": {
     "build": "node build.mjs && node tools/stage.mjs",
     "dev": "netlify dev",
-    "chains": "node tools/chain-finder.mjs"
+    "chains": "node tools/chain-finder.mjs",
+    "pool": "node tools/pool.mjs",
+    "pool:stats": "node tools/pool.mjs stats",
+    "smoke": "node tools/backroom-smoke.mjs"
   },
   "license": "ISC",
   "dependencies": {

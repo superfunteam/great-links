@@ -4,19 +4,17 @@
 // ai_jobs. A job always ends done or error, whatever happens in between.
 //
 // The model only ever CHOOSES from lists the engine built from approved pairs,
-// and everything it returns is re-checked by netlify/lib/ai-author.mjs.
+// and everything it returns is re-checked by netlify/lib/ai-author.mjs. The word
+// pool is curated in the repo (tools/POOL.md); no job here changes it.
 import Anthropic from '@anthropic-ai/sdk';
 import { db } from '../lib/db.mjs';
 import { secretEquals } from '../lib/staff.mjs';
-import { loadEngine, ensurePool } from '../lib/pool.mjs';
-import { DICT_TEXT } from '../lib/dictdata.mjs';
-import { fillable, chainKey } from '../lib/engine.mjs';
+import { loadEngine } from '../lib/pool.mjs';
 import { LONG_BY_WEEKDAY, HOLES_PER_DAY } from '../lib/chain.mjs';
 import {
-  MODEL, SYSTEM, SCHEMA, EFFORT, RATE_BATCH, tokensOf, costOf, weekdayOf,
+  MODEL, SYSTEM, SCHEMA, EFFORT, tokensOf, costOf, weekdayOf,
   seedCandidates, seedChainsPrompt, puzzleCandidates, puzzlePrompt, courseCandidates, coursePrompt,
-  pairContext, suggestPrompt, ratePrompt, scoutPrompt,
-  validatePicks, validateCourse, validateSuggest, validateRatings, validateScout, unlocksFor, isPlainPlural
+  validatePicks, validateCourse
 } from '../lib/ai-author.mjs';
 
 /** An error whose message is safe and useful to show an editor. */
@@ -122,7 +120,7 @@ async function seedChains(sql, job, input) {
 async function generatePuzzle(sql, job, input) {
   const E = await loadEngine(sql);
   const candidates = puzzleCandidates(E.graph, E.ctx, E.approvedSeeds, { length: input.length, today: todayET() });
-  if (!candidates.length) throw new Friendly('There are no unused chains to choose from. Grow the pool first.');
+  if (!candidates.length) throw new Friendly('There are no unused chains to choose from. Ask the puzzle team to grow the word pool.');
   await progress(sql, job, 0, 1, `Opus is reading ${candidates.length} chains`);
   const { data } = await callClaude(sql, job, { kind: 'generate_puzzle', system: SYSTEM.generate_puzzle, schema: SCHEMA.generate_puzzle,
     effort: effortOf('generate_puzzle'), messages: [{ role: 'user', content: puzzlePrompt(input, candidates) }] });
@@ -141,7 +139,7 @@ async function generateCourse(sql, job, input) {
   const candidates = courseCandidates(E.graph, E.ctx, { pool: E.poolChains, seeds: E.approvedSeeds, date });
   const five = candidates.filter(c => c.words.length === 5).length;
   if (five < quota || candidates.length - five < HOLES_PER_DAY - quota)
-    throw new Friendly(`Not enough unused chains for this day (it needs ${quota} five-word holes). Grow the pool first.`);
+    throw new Friendly(`Not enough unused chains for this day (it needs ${quota} five-word holes). Ask the puzzle team to grow the word pool.`);
   await progress(sql, job, 0, 1, `Opus is reading ${candidates.length} chains`);
   const messages = [{ role: 'user', content: coursePrompt(input, candidates, quota) }];
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -163,107 +161,7 @@ async function generateCourse(sql, job, input) {
   }
 }
 
-async function suggestPairs(sql, job, input) {
-  const E = await loadEngine(sql);
-  const existing = new Set(E.pairs.map(p => p.phrase));
-  const pc = input.seed ? pairContext(E.graph, input.seed, existing) : null;
-  await progress(sql, job, 0, 1, input.seed
-    ? `Opus is reading ${pc.misses.length} possible pairs for ${input.seed}`
-    : `Opus is thinking of pairs for ${input.word}`);
-  const { data } = await callClaude(sql, job, { kind: 'suggest_pairs', system: SYSTEM.suggest_pairs, schema: SCHEMA.suggest_pairs,
-    effort: effortOf('suggest_pairs'), messages: [{ role: 'user', content: suggestPrompt(input, pc) }] });
-  const { items, skipped } = validateSuggest(data, input, pc, { graph: E.graph, existing });
-  const added = [];
-  for (const it of items) {
-    const unlocks = it.unlocks ?? unlocksFor(E.graph, it.phrase, E.approvedSeeds);
-    const rows = await sql`
-      insert into pool_pairs (phrase, status, source, note, proposed_by)
-      values (${it.phrase}, 'pending', 'ai', ${it.why || null}, ${job.created_by ?? null}::bigint)
-      on conflict (phrase) do nothing returning phrase`;
-    if (rows.length) added.push({ phrase: it.phrase, why: it.why, unlocks, kind: it.kind });
-    else skipped.push({ phrase: it.phrase, reason: 'already in the pool' });
-  }
-  return { seed: input.seed || null, word: input.word || null, letter: input.letter || null, added, skipped };
-}
-
-async function ratePairs(sql, job, input) {
-  await ensurePool(sql);
-  const rows = input.phrases
-    ? await sql`select phrase from pool_pairs
-                where phrase in (select jsonb_array_elements_text(${JSON.stringify(input.phrases)}::jsonb)) order by phrase`
-    : await sql`select phrase from pool_pairs where status = 'approved' and familiarity is null
-                order by phrase limit ${input.limit}::int`;
-  const list = rows.map(r => r.phrase);
-  if (!list.length) return { requested: 0, rated: 0, missing: [], note: 'Every approved pair is already rated.' };
-  const batches = [];
-  for (let i = 0; i < list.length; i += RATE_BATCH) batches.push(list.slice(i, i + RATE_BATCH));
-  let rated = 0, stoppedEarly = null;
-  const missing = [];
-  for (let b = 0; b < batches.length; b++) {
-    await progress(sql, job, rated, list.length, `Opus is rating pairs (${rated} of ${list.length} rated)`);
-    let res;
-    try {
-      const rate = async list => validateRatings((await callClaude(sql, job, { kind: 'rate_pairs', system: SYSTEM.rate_pairs,
-        schema: SCHEMA.rate_pairs, effort: effortOf('rate_pairs'), maxTokens: 24000,
-        messages: [{ role: 'user', content: ratePrompt(list) }] })).data, list);
-      res = await rate(batches[b]);
-      // the model sometimes stops short: ask once more for just the ones it skipped
-      if (res.missing.length) {
-        try {
-          const again = await rate(res.missing);
-          res = { ratings: [...res.ratings, ...again.ratings], missing: again.missing };
-        } catch (e) { if (!res.ratings.length) throw e; }   // keep what the first call gave
-      }
-    } catch (e) {
-      if (b === 0 && !rated) throw e;              // nothing saved yet: the whole job failed
-      stoppedEarly = e instanceof Friendly ? e.message : 'Something went wrong part way through.';
-      break;
-    }
-    if (res.ratings.length) {
-      await sql`
-        update pool_pairs p set familiarity = (x->>'familiarity')::smallint,
-          flags = array(select jsonb_array_elements_text(x->'flags')), rated_at = now()
-        from jsonb_array_elements(${JSON.stringify(res.ratings)}::jsonb) x
-        where p.phrase = x->>'phrase'`;
-    }
-    rated += res.ratings.length;
-    missing.push(...res.missing);
-  }
-  await progress(sql, job, rated, list.length, `${rated} of ${list.length} rated`);
-  return { requested: list.length, rated, missing: missing.slice(0, 100), missingCount: missing.length,
-           ...(stoppedEarly ? { stoppedEarly } : {}) };
-}
-
-async function scoutSeeds(sql, job, input) {
-  const E = await loadEngine(sql);
-  const skip = new Set([...E.ctx.served.keys(), ...E.ctx.inPool]);
-  const cands = [];
-  const dict = new Set(DICT_TEXT.split('\n'));
-  for (const word of dict) {
-    if (!word || (input.length && word.length !== input.length) || E.seedStatus.has(word) || isPlainPlural(word, dict)) continue;
-    const chains = fillable(E.graph, word, { skip });
-    if (chains >= 2) cands.push({ word, chains });
-  }
-  cands.sort((a, b) => b.chains - a.chains || (a.word < b.word ? -1 : 1));
-  const top = cands.slice(0, 300);
-  if (!top.length) return { added: [], skipped: [], note: 'No new words can make two or more unused chains yet.' };
-  await progress(sql, job, 0, 1, `Opus is reading ${top.length} candidate seeds`);
-  const { data } = await callClaude(sql, job, { kind: 'scout_seeds', system: SYSTEM.scout_seeds, schema: SCHEMA.scout_seeds,
-    effort: effortOf('scout_seeds'), messages: [{ role: 'user', content: scoutPrompt(input, top) }] });
-  const picks = validateScout(data, top, { limit: input.limit });
-  const added = [], skipped = [];
-  for (const p of picks) {
-    const rows = await sql`
-      insert into pool_seeds (word, status, source, note, proposed_by)
-      values (${p.word}, 'pending', 'ai', ${p.why || null}, ${job.created_by ?? null}::bigint)
-      on conflict (word) do nothing returning word`;
-    (rows.length ? added : skipped).push(p);
-  }
-  return { added, skipped: skipped.map(p => p.word) };
-}
-
-const HANDLERS = { seed_chains: seedChains, generate_puzzle: generatePuzzle, generate_course: generateCourse,
-                   suggest_pairs: suggestPairs, rate_pairs: ratePairs, scout_seeds: scoutSeeds };
+const HANDLERS = { seed_chains: seedChains, generate_puzzle: generatePuzzle, generate_course: generateCourse };
 
 /** Run one queued job to completion. Exported for local scripts. */
 export async function runJob(sql, jobId) {

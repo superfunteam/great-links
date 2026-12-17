@@ -243,3 +243,41 @@ export function diverse(chains, { per = 3, total = 300 } = {}) {
     for (const l of lists) { if (l[round]) out.push(l[round]); if (out.length >= total) break; }
   return out;
 }
+
+// every in-graph run over seed positions lo..hi (no repeated word), capped
+function runs(graph, seed, lo, hi, cap = 20000) {
+  const out = [], path = [];
+  const starts = lo === hi ? [...knownOf(graph, seed[lo])] : [...graph.keys()].filter(w => w[0] === seed[lo]);
+  const walk = k => {
+    if (out.length >= cap) return;
+    if (k > hi) { out.push([...path]); return; }
+    const pool = k === lo ? starts : [...(graph.get(path[path.length - 1]) || [])].filter(w => w[0] === seed[k]);
+    for (const w of pool) {
+      if (path.includes(w) || (k < hi && !graph.has(w))) continue;
+      path.push(w); walk(k + 1); path.pop();
+    }
+  };
+  walk(lo);
+  return out;
+}
+
+/** Where a brand-new word could finish chains for a seed. lefts: words that
+ *  end a full run over positions 0..n-2 (a new LAST word, starting with the
+ *  seed's last letter, joins them: "<left> <new>"); rights: words that start a
+ *  run over 1..n-1 (a new FIRST word joins them: "<new> <right>"). Each maps
+ *  word -> how many runs it ends/starts; the top `top` of each are kept. */
+export function openSlots(graph, seedIn, { top = 40 } = {}) {
+  const seed = String(seedIn || '').toUpperCase();
+  if (!SEED_RE.test(seed)) return { lefts: new Map(), rights: new Map() };
+  const n = seed.length;
+  const lefts = new Map(), rights = new Map();
+  for (const p of runs(graph, seed, 0, n - 2)) lefts.set(p[p.length - 1], (lefts.get(p[p.length - 1]) || 0) + 1);
+  for (const p of runs(graph, seed, 1, n - 1)) rights.set(p[0], (rights.get(p[0]) || 0) + 1);
+  const best = m => new Map([...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, top));
+  return { lefts: best(lefts), rights: best(rights) };
+}
+
+/** Plain plurals/third-person forms (WORDS when WORD is also a word) make weak seeds. */
+export function isPlainPlural(word, dict) {
+  return word.length > 3 && word.endsWith('S') && !word.endsWith('SS') && dict.has(word.slice(0, -1));
+}

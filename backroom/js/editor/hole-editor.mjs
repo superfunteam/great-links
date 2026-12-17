@@ -9,10 +9,10 @@
 // self from that check). Extra methods: chainErrors(), nodErrors(), nodSlot (an element
 // the caller can mount nod actions into), focus(), setHole({seed, words}) (load a chain,
 // e.g. one picked in Author tools; ignored when words are locked).
-// Link chips show each pair's Word pool status (approved / pending / rejected / not in
-// the pool); editors can add a missing pair to the pool from the chip.
+// Link chips show whether each pair is in the word pool. The pool is curated by the
+// puzzle team in the repo, so a missing pair comes with a hint to ask them to add it.
 import { api } from '../api.mjs';
-import { h, mount, iconEl, id as uid, button, field, input, toast } from '../ui.mjs';
+import { h, mount, iconEl, id as uid, button, field, input } from '../ui.mjs';
 import { checkChain, checkNod, par as parOf } from '../validate.mjs';
 
 const clean = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '');
@@ -158,12 +158,11 @@ export function holeEditor({
     [...seed].forEach((ch, k) => {
       if (k > 0) {
         const chip = h('span', { class: 'inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-sm/5 font-medium whitespace-nowrap sm:text-xs/5' });
-        const chipNote = h('span', { class: 'min-w-0 flex-1 truncate text-zinc-500 dark:text-zinc-400' });
-        const chipAction = h('span', { class: 'flex shrink-0 items-center empty:hidden' });
+        const chipNote = h('span', { class: 'min-w-0 flex-1 text-pretty text-zinc-500 dark:text-zinc-400' });
         const linkRow = h('li', { class: 'flex min-h-9 items-center gap-x-3 text-base/6 sm:text-sm/6' },
           h('span', { class: 'ml-4.25 h-9 w-px shrink-0 self-stretch bg-zinc-950/10 dark:bg-white/15', 'aria-hidden': 'true' }),
-          chip, h('span', { class: 'flex min-w-0 flex-1 items-center gap-x-2', 'aria-live': 'polite' }, chipNote), chipAction);
-        rows[k - 1].linkRow = linkRow; rows[k - 1].chip = chip; rows[k - 1].chipNote = chipNote; rows[k - 1].chipAction = chipAction;
+          chip, h('span', { class: 'flex min-w-0 flex-1 items-center gap-x-2', 'aria-live': 'polite' }, chipNote));
+        rows[k - 1].linkRow = linkRow; rows[k - 1].chip = chip; rows[k - 1].chipNote = chipNote;
         items.push(linkRow);
       }
       const wi = h('input', {
@@ -232,22 +231,9 @@ export function holeEditor({
   const CHIP_BASE = 'inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-sm/5 font-medium whitespace-nowrap sm:text-xs/5';
   const NOTE = {
     approved: 'In the word pool',
-    pending: 'Waiting for approval in Word pool',
-    rejected: 'Rejected in Word pool',
-    none: 'Not in the word pool yet',
+    none: 'Not in the word pool. Ask the puzzle team to add it.',
   };
   let checkFailed = false;
-  const canAddPairs = !disabled && !lockWords;
-  const addPair = (text, btn) => {
-    btn.disabled = true;
-    api('pair_add', { phrase: text })
-      .then(() => {
-        setPairStatus(text, 'approved');
-        toast(`“${text}” is in the word pool. Puzzles can use it now.`);
-        forceCheck();
-      })
-      .catch((err) => { btn.disabled = false; toast(err.ref ? `${err.message} Reference: ${err.ref}.` : err.message, { tone: 'error' }); });
-  };
   const paintLinks = () => {
     const W = words();
     rows.forEach((r, k) => {
@@ -256,8 +242,6 @@ export function holeEditor({
       if (a.length < 2 || b.length < 2) {
         r.chip.hidden = true;
         r.chipNote.textContent = '';
-        mount(r.chipAction);
-        r.chipText = null;
         return;
       }
       const text = `${a} ${b}`.toLowerCase();
@@ -265,18 +249,7 @@ export function holeEditor({
       r.chip.hidden = false;
       r.chip.textContent = text;
       r.chip.className = cx(CHIP_BASE, st === 'approved' ? CHIP.known : st ? CHIP.unknown : CHIP.pending);
-      r.chipNote.textContent = st ? NOTE[st] || NOTE.none : checkFailed ? 'Not checked' : 'Checking';
-      // Keep the button node while the pair is unchanged, so focus survives repaints.
-      const key = `${text}|${st}`;
-      if (r.chipText === key) return;
-      r.chipText = key;
-      mount(r.chipAction, canAddPairs && st && st !== 'approved'
-        ? button({
-          label: st === 'pending' ? 'Approve' : 'Add to pool', size: 'sm', variant: 'ghost', icon: 'plus',
-          'aria-label': `${st === 'pending' ? 'Approve' : 'Add'} “${text}” ${st === 'pending' ? 'in' : 'to'} the word pool`,
-          onClick: (e) => addPair(text, e.currentTarget),
-        })
-        : null);
+      r.chipNote.textContent = st ? (st === 'approved' ? NOTE.approved : NOTE.none) : checkFailed ? 'Not checked' : 'Checking';
     });
   };
 
