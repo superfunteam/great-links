@@ -3,7 +3,7 @@
 // words locked; their nods still save one hole at a time.
 import { api } from '../api.mjs';
 import { h, mount, pageHeader, button, badge, field, input, statGrid, emptyState, iconEl, toast, busy, confirmDialog, dialog, id as uid, fmt } from '../ui.mjs';
-import { aiStatus, aiTask, familiarityDots, chainText } from '../ai.mjs';
+import { aiStatus, aiTask, resumable, rise, glow, familiarityDots, chainText } from '../ai.mjs';
 import { checkDay, par as parOf, HOLES_PER_DAY } from '../validate.mjs';
 import { holeEditor, debounce } from '../editor/hole-editor.mjs';
 
@@ -50,14 +50,14 @@ const coursePreview = (res) => new Promise((resolve) => {
     class: 'col-start-1 row-start-1 appearance-none rounded-full border border-zinc-300 bg-white checked:border-brand-600 checked:bg-brand-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:border-zinc-300 disabled:bg-zinc-100 disabled:checked:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:checked:border-brand-500 dark:checked:bg-brand-500 dark:focus-visible:outline-brand-500 dark:disabled:border-white/5 dark:disabled:bg-white/10 dark:disabled:checked:bg-white/10 forced-colors:appearance-auto',
   }));
   const body = h('div', { class: 'grid gap-y-6' },
-    h('ol', { role: 'list', class: 'grid' }, holes.map((c, i) => h('li', { class: 'grid gap-y-1 border-b border-zinc-950/5 py-3 first:pt-0 last:border-none dark:border-white/5' },
+    h('ol', { role: 'list', class: 'grid' }, holes.map((c, i) => rise(h('li', { class: 'grid gap-y-1 border-b border-zinc-950/5 py-3 first:pt-0 last:border-none dark:border-white/5' },
       h('div', { class: 'flex flex-wrap items-baseline gap-x-3 gap-y-1' },
         h('p', { class: 'text-base/6 font-medium text-zinc-500 tabular-nums sm:text-sm/6 dark:text-zinc-400' }, `Hole ${i + 1}`),
         h('p', { class: 'min-w-0 font-mono text-base/6 font-semibold break-words text-zinc-950 sm:text-sm/6 dark:text-white' }, chainText(c.words))),
       h('div', { class: 'flex flex-wrap items-center gap-x-3 gap-y-1 text-base/6 sm:text-sm/6' },
         familiarityDots(c.familiarity),
         c.source === 'pool' ? badge({ label: 'From the pool', tone: 'blue', title: 'An approved chain nobody has played yet.' })
-          : c.source === 'new' ? badge({ label: 'New chain', tone: 'brand', title: 'Built from approved pairs. Saving the day saves it.' }) : null)))),
+          : c.source === 'new' ? badge({ label: 'New chain', tone: 'brand', title: 'Built from approved pairs. Saving the day saves it.' }) : null)), i))),
     names.length ? h('fieldset', {},
       h('legend', { class: 'text-base/6 font-medium text-zinc-950 select-none sm:text-sm/6 dark:text-white' }, 'Course name'),
       h('div', { class: 'mt-3 grid gap-y-3' }, radios.map((r, i) => h('div', { class: 'flex items-start gap-x-3' },
@@ -164,14 +164,15 @@ export default async function view({ params, navigate, canEdit }) {
     const themeIn = input({ name: 'course-theme', maxlength: '60', placeholder: 'Winter, sports, food', autocomplete: 'off', 'aria-label': 'Theme for Opus (optional)' });
     const buildBtn = button({ label: 'Build with AI', icon: 'sparkles' });
     const statusEl = h('div', { class: 'empty:hidden' });
-    const status = aiStatus(statusEl);
-    const build = async () => {
+    const previewSlot = h('div', { class: 'empty:hidden' }); // shimmer for the five holes while Opus drafts
+    const status = aiStatus(statusEl, { placeholder: previewSlot, placeholderCount: 5 });
+    const resumeKey = `course:${date}`;
+    const build = async (resume) => {
       const theme = themeIn.value.trim();
       const res = await aiTask(status, {
         kind: 'generate_course', input: { date, ...(theme ? { theme } : {}) },
-        label: 'Opus is putting together five holes and a name…',
-        hint: 'This usually takes under a minute. You can keep editing while you wait.',
-        buttons: [buildBtn], retry: build,
+        label: 'Finding unused chains for this day',
+        letters: 'LINKS', buttons: [buildBtn], resumeKey, resume, retry: () => build(),
       });
       if (!res || !root.isConnected) return;
       if (!Array.isArray(res.holes) || res.holes.length !== editors.length) {
@@ -185,9 +186,13 @@ export default async function view({ params, navigate, canEdit }) {
       if (picked.name) nameIn.value = picked.name;
       changed();
       status.finish('The course from Opus is in the editor. Check it, then save the day.');
-      nameIn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // Each hole glows in turn; the first one scrolls into view.
+      glow(nameField, { block: 'center' });
+      holeSections.forEach((sec, i) => setTimeout(() => glow(sec, { scroll: false }), 150 * (i + 1)));
     };
-    buildBtn.addEventListener('click', build);
+    buildBtn.addEventListener('click', () => build());
+    const pending = resumable(resumeKey);
+    if (pending) queueMicrotask(() => build(pending));
     aiPanel = h('section', { class: 'grid gap-y-4 rounded-xl p-4 ring-1 ring-zinc-950/10 ring-inset sm:p-5 dark:ring-white/10', 'aria-label': 'Build with AI' },
       h('div', { class: 'grid gap-y-1' },
         h('h2', { class: 'flex items-center gap-x-2 text-base font-semibold text-zinc-950 sm:text-sm dark:text-white' },
@@ -197,7 +202,8 @@ export default async function view({ params, navigate, canEdit }) {
       h('div', { class: 'flex flex-wrap items-center gap-3' },
         h('div', { class: 'min-w-0 flex-1 basis-56 sm:max-w-xs' }, themeIn),
         buildBtn),
-      statusEl);
+      statusEl,
+      previewSlot);
   }
 
   // ── overall stats ──────────────────────────────────────────────────────────

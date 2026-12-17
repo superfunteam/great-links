@@ -94,36 +94,48 @@ async function callClaude(sql, job, { kind, system, messages, schema, effort, ma
   catch { throw new Friendly('The model sent back something we could not read. Try again.'); }
 }
 
-async function progress(sql, job, done, total, label) {
-  try { await sql`update ai_jobs set progress = ${JSON.stringify({ done, total, label })}::jsonb where id = ${job.id}::bigint`; }
+/** Where the job is, for the Backroom's waiting state:
+ *  {phase, label, step, steps, done?, total?}. Phases are stable ids; labels are
+ *  plain sentences an editor reads. Progress is cosmetic, so failures are ignored. */
+async function progress(sql, job, p) {
+  const v = { phase: p.phase, label: p.label, step: p.step, steps: p.steps,
+              ...(p.done != null ? { done: p.done } : {}), ...(p.total != null ? { total: p.total } : {}) };
+  try { await sql`update ai_jobs set progress = ${JSON.stringify(v)}::jsonb where id = ${job.id}::bigint`; }
   catch (e) { /* progress is cosmetic */ }
 }
+const plural = (n, one, many = one + 's') => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
 const effortOf = kind => EFFORT[kind] || 'medium';
 
 // ── handlers: each returns the job's result ────────────────────────────────
 
 async function seedChains(sql, job, input) {
+  const steps = 3;
+  await progress(sql, job, { phase: 'find', label: `Finding chains for ${input.seed} in the word pool`, step: 1, steps });
   const E = await loadEngine(sql);
   const candidates = seedCandidates(E.graph, E.ctx, input);
   const approvedSeed = E.seedStatus.get(input.seed) === 'approved';
   if (!candidates.length) return { seed: input.seed, approvedSeed, candidates: [], picks: [],
     note: input.includeUsed ? 'No chains for this seed in the approved pairs.' : 'No unused chains for this seed in the approved pairs.' };
-  await progress(sql, job, 0, 1, `Opus is reading ${candidates.length} chains for ${input.seed}`);
+  await progress(sql, job, { phase: 'read', label: `Opus is reading ${plural(candidates.length, 'chain')} for ${input.seed}`, step: 2, steps });
   const { data } = await callClaude(sql, job, { kind: 'seed_chains', system: SYSTEM.seed_chains, schema: SCHEMA.seed_chains,
     effort: effortOf('seed_chains'), messages: [{ role: 'user', content: seedChainsPrompt(input, candidates) }] });
+  await progress(sql, job, { phase: 'check', label: 'Checking Opus’s picks against the word pool', step: 3, steps });
   const { picks, rejected } = validatePicks(data, candidates);
   if (!picks.length && rejected.length) throw new Friendly('The model did not return any chains from the list. Try again.');
   return { seed: input.seed, approvedSeed, candidates, picks, rejected };
 }
 
 async function generatePuzzle(sql, job, input) {
+  const steps = 3;
+  await progress(sql, job, { phase: 'find', label: 'Finding unused chains in the word pool', step: 1, steps });
   const E = await loadEngine(sql);
   const candidates = puzzleCandidates(E.graph, E.ctx, E.approvedSeeds, { length: input.length, today: todayET() });
   if (!candidates.length) throw new Friendly('There are no unused chains to choose from. Ask the puzzle team to grow the word pool.');
-  await progress(sql, job, 0, 1, `Opus is reading ${candidates.length} chains`);
+  await progress(sql, job, { phase: 'read', label: `Opus is reading ${plural(candidates.length, 'chain')} and picking the best`, step: 2, steps });
   const { data } = await callClaude(sql, job, { kind: 'generate_puzzle', system: SYSTEM.generate_puzzle, schema: SCHEMA.generate_puzzle,
     effort: effortOf('generate_puzzle'), messages: [{ role: 'user', content: puzzlePrompt(input, candidates) }] });
+  await progress(sql, job, { phase: 'check', label: 'Checking Opus’s picks against the word pool', step: 3, steps });
   const { picks, rejected } = validatePicks(data, candidates, { max: input.count, uniqueSeeds: true });
   if (!picks.length) throw new Friendly('The model did not return any chains from the list. Try again.');
   return { candidates, picks, rejected };
@@ -131,6 +143,8 @@ async function generatePuzzle(sql, job, input) {
 
 async function generateCourse(sql, job, input) {
   const { date } = input;
+  const steps = 3;
+  await progress(sql, job, { phase: 'find', label: 'Finding unused chains for this day', step: 1, steps });
   const E = await loadEngine(sql);
   const quota = LONG_BY_WEEKDAY[weekdayOf(date)];
   const neighbours = await sql`
@@ -140,11 +154,12 @@ async function generateCourse(sql, job, input) {
   const five = candidates.filter(c => c.words.length === 5).length;
   if (five < quota || candidates.length - five < HOLES_PER_DAY - quota)
     throw new Friendly(`Not enough unused chains for this day (it needs ${quota} five-word holes). Ask the puzzle team to grow the word pool.`);
-  await progress(sql, job, 0, 1, `Opus is reading ${candidates.length} chains`);
+  await progress(sql, job, { phase: 'read', label: `Opus is reading ${plural(candidates.length, 'chain')} and drafting a course`, step: 2, steps });
   const messages = [{ role: 'user', content: coursePrompt(input, candidates, quota) }];
   for (let attempt = 0; attempt < 2; attempt++) {
     const { data, message } = await callClaude(sql, job, { kind: 'generate_course', system: SYSTEM.generate_course,
       schema: SCHEMA.generate_course, effort: effortOf('generate_course'), messages });
+    await progress(sql, job, { phase: 'rules', label: 'Checking the course rules', step: 3, steps });
     const res = validateCourse(data, candidates, { date, quota, neighbours });
     if (!res.errors.length) {
       return { date, holes: res.holes.map(h => ({ seed: h.seed, words: h.words, links: h.links, source: h.source,
@@ -152,7 +167,7 @@ async function generateCourse(sql, job, input) {
                names: res.names, why: res.why, warnings: res.warnings, attempts: attempt + 1 };
     }
     if (attempt === 0) {
-      await progress(sql, job, 0, 1, 'Opus is fixing its first attempt');
+      await progress(sql, job, { phase: 'retry', label: 'Fixing a clash and trying again', step: 2, steps });
       messages.push({ role: 'assistant', content: (message.content || []).filter(b => b.type === 'text').map(b => ({ type: 'text', text: b.text })) });
       messages.push({ role: 'user', content: `That course does not pass the checks:\n- ${res.errors.join('\n- ')}\nChoose again from the same list.` });
     } else {

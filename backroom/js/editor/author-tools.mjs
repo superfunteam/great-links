@@ -8,7 +8,7 @@
 // authorTools({editor, seed}) → {el, syncSeed(seed)}
 import { api } from '../api.mjs';
 import { h, mount, button, badge, input, select, field, emptyState, skeleton, iconEl, toast, id as uid, fmt } from '../ui.mjs';
-import { aiStatus, aiTask, familiarityDots, FLAGS, chainText, plural } from '../ai.mjs';
+import { aiStatus, aiTask, resumable, rise, glow, familiarityDots, FLAGS, chainText, plural } from '../ai.mjs';
 import { debounce } from './hole-editor.mjs';
 
 const cleanSeed = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
@@ -79,7 +79,9 @@ const chainRow = (c, { onUse, showSeed = false } = {}) => {
     onUse && words.length ? button({ label: 'Use', size: 'sm', 'aria-label': `Use ${chainText(words)}`, onClick: () => onUse({ seed, words }) }) : null);
 };
 
-const chainList = (items, opts) => h('ul', { role: 'list', class: 'grid' }, items.map((c) => chainRow(c, opts)));
+// animate: cards rise in one after another (results that just arrived).
+const chainList = (items, { animate = false, ...opts } = {}) => h('ul', { role: 'list', class: 'grid' },
+  items.map((c, i) => (animate ? rise(chainRow(c, opts), i) : chainRow(c, opts))));
 
 // picks [{i, score, why}] → candidates with score/why, skipping anything out of range.
 const pickedFrom = (result) => {
@@ -100,7 +102,7 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
 
   const use = ({ seed: s, words }) => {
     if (!editor?.setHole?.({ seed: s, words })) return;
-    editor.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    glow(editor.el);
     toast(`${s} is in the editor. Check the links, then approve it.`);
   };
 
@@ -123,9 +125,11 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
   let ranked = null;         // last ranking result for `instant.seed`
   let shown = SHOW;
   const listEl = h('div', { class: 'grid gap-y-4' });
+  const picksEl = h('div', { class: 'grid gap-y-3 empty:hidden' }); // Opus's picks, or shimmer while it ranks
   const seedNote = h('div', { class: 'empty:hidden' });
   const rankStatusEl = h('div', { class: 'empty:hidden' });
-  const rankStatus = aiStatus(rankStatusEl);
+  const rankStatus = aiStatus(rankStatusEl, { placeholder: picksEl, placeholderCount: 3 });
+  let animatePicks = false; // true for the paint right after a ranking lands
 
   const themeIn = input({ name: 'author-theme', maxlength: '60', placeholder: 'Winter, sports, food', autocomplete: 'off' });
   const rankBtn = button({ label: 'Rank with AI', icon: 'sparkles' });
@@ -136,6 +140,7 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
     rankBtn.disabled = rankStatus.running || !data || !(data.chains || []).length;
     if (!SEED_OK.test(seed)) {
       mount(seedNote);
+      if (!rankStatus.running) mount(picksEl);
       mount(listEl, muted(seed ? 'A seed is 3 to 5 letters.' : 'Type a seed to see every chain the approved pairs can make for it.'));
       return;
     }
@@ -159,16 +164,20 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
     if (picks && picks.length) {
       const pickedKeys = new Set(picks.map(keyOf));
       const rest = chains.filter((c) => !pickedKeys.has(keyOf(c)));
-      mount(listEl,
-        h('div', { class: 'grid gap-y-3' },
+      if (!rankStatus.running) {
+        mount(picksEl,
           h('h4', { class: 'text-base/6 font-medium text-zinc-950 sm:text-sm/6 dark:text-white' }, `Opus’s picks for ${seed}`),
-          chainList(picks, { onUse: use })),
+          chainList(picks, { onUse: use, animate: animatePicks }));
+      }
+      animatePicks = false;
+      mount(listEl,
         rest.length ? h('div', { class: 'grid gap-y-3 border-t border-zinc-950/10 pt-6 dark:border-white/10' },
           h('h4', { class: 'text-base/6 font-medium text-zinc-950 sm:text-sm/6 dark:text-white' }, `Other chains (${fmt.num(rest.length)})`),
           chainList(rest.slice(0, shown), { onUse: use }),
           moreBtn(rest.length)) : null);
       return;
     }
+    if (!rankStatus.running) mount(picksEl);
     mount(listEl,
       muted(`${plural(chains.length, 'chain')} for ${seed}, built from approved pairs.${chains.length >= 2000 ? ' Showing the first 2,000.' : ''}`),
       chainList(chains.slice(0, shown), { onUse: use }),
@@ -199,25 +208,25 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
   };
   const loadSeedSoon = debounce(loadSeed, 350);
 
-  const rank = () => {
-    if (!SEED_OK.test(seed) || !instant) return;
-    const s = seed;
-    const n = (instant.chains || []).length;
+  const rank = (resume) => {
+    const s = resume?.input?.seed || seed;
+    if (!resume && (!SEED_OK.test(seed) || !instant)) return;
     const theme = themeIn.value.trim();
     aiTask(rankStatus, {
       kind: 'seed_chains', input: { seed: s, ...(theme ? { theme } : {}), ...(includeUsed ? { includeUsed: true } : {}) },
-      label: `Opus is reading ${plural(Math.min(n, 200), 'chain')} for ${s}…`,
-      buttons: [rankBtn], retry: rank,
+      label: `Finding chains for ${s} in the word pool`,
+      letters: s, buttons: [rankBtn], resumeKey: 'rank', resume, retry: () => rank(),
     }).then((res) => {
-      if (!res) return;
+      if (!res) { paintSeedList(); return; }
       const items = pickedFrom(res);
       ranked = { seed: s, items };
+      animatePicks = true;
       if (!items.length) rankStatus.finish('Opus did not find a chain it would recommend. Try another seed or a different theme.');
-      else rankStatus.finish(`Opus picked ${plural(items.length, 'chain')}. They are at the top of the list.`);
-      if (seed === s) paintSeedList();
+      else rankStatus.finish(`Opus picked ${plural(items.length, 'chain')}, best first.`);
+      if (seed === s) paintSeedList(); else mount(picksEl);
     });
   };
-  rankBtn.addEventListener('click', rank);
+  rankBtn.addEventListener('click', () => rank());
 
   const seedPanel = h('div', { class: 'grid gap-y-6' },
     h('div', { class: '@container' },
@@ -228,6 +237,7 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
     usedBox,
     rankStatusEl,
     seedNote,
+    picksEl,
     listEl);
 
   // ── Generate ───────────────────────────────────────────────────────────────
@@ -238,17 +248,18 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
   const genTheme = input({ name: 'gen-theme', maxlength: '60', placeholder: 'Winter, sports, food', autocomplete: 'off' });
   const genBtn = button({ label: 'Generate puzzles', icon: 'sparkles' });
   const genStatusEl = h('div', { class: 'empty:hidden' });
-  const genStatus = aiStatus(genStatusEl);
   const genList = h('div', { class: 'grid gap-y-4' },
     muted('Opus looks through chains nobody has played and that use seeds not seen lately, then picks the ones it thinks make the best puzzles.'));
 
-  const generate = () => {
-    const theme = genTheme.value.trim();
+  const genStatus = aiStatus(genStatusEl, { placeholder: genList, placeholderCount: 3 });
+
+  const generate = (resume) => {
+    const theme = resume ? resume.input?.theme || '' : genTheme.value.trim();
     const len = lenSel.value ? Number(lenSel.value) : null;
     aiTask(genStatus, {
       kind: 'generate_puzzle', input: { length: len, count: Number(countSel.value) || 6, ...(theme ? { theme } : {}) },
-      label: 'Opus is choosing from unused chains…',
-      buttons: [genBtn], retry: generate,
+      label: 'Finding unused chains in the word pool',
+      letters: 'LINKS', buttons: [genBtn], resumeKey: 'generate', resume, retry: () => generate(),
     }).then((res) => {
       if (!res) return;
       const items = pickedFrom(res);
@@ -257,10 +268,10 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
         return;
       }
       genStatus.finish(`Opus picked ${plural(items.length, 'puzzle')}${theme ? ` for “${theme}”` : ''}. Use one to load it into the editor.`);
-      mount(genList, chainList(items, { onUse: use, showSeed: true }));
+      mount(genList, chainList(items, { onUse: use, showSeed: true, animate: true }));
     });
   };
-  genBtn.addEventListener('click', generate);
+  genBtn.addEventListener('click', () => generate());
 
   const genPanel = h('div', { class: 'grid gap-y-6' },
     h('div', { class: '@container' },
@@ -324,6 +335,12 @@ export function authorTools({ editor, seed: initialSeed = '' } = {}) {
 
   paintSeedList();
   if (SEED_OK.test(seed)) loadSeed();
+
+  // Pick up a run that was still going when the editor left this page.
+  const rr = resumable('rank');
+  if (rr && rr.input?.seed === seed) rank(rr);
+  const gr = resumable('generate');
+  if (gr) { selectTab('generate'); generate(gr); }
 
   return {
     el,
