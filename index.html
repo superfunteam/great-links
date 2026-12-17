@@ -549,18 +549,6 @@ a.sponsor:active{transform:scale(.97)}
   100%{transform:translateX(0) rotate(0deg);opacity:1}
 }
 
-/* ─────────────────────────────  thanks  ───────────────────────────── */
-.thanks{
-  display:flex;align-items:center;justify-content:center;gap:10px;
-  margin:22px 0 4px;padding:14px 16px;
-  border:1.5px dashed var(--line-2);border-radius:var(--r-lg);
-  background:var(--card);
-  color:var(--muted);font-size:13px;font-weight:600;line-height:1.45;text-align:left
-}
-.thanks-i{width:26px;height:26px;flex:none;color:var(--g-500);opacity:.9}
-.thanks span{max-width:34ch}
-.thanks b{color:var(--g-700);font-weight:800;letter-spacing:.01em}
-
 /* ─────────────────────────────  paper scorecard (You)  ───────────────────────────── */
 .paper{
   background:var(--card);border:1.5px solid var(--line-2);border-radius:6px;
@@ -1163,11 +1151,6 @@ body.locked{position:fixed;left:0;right:0;width:100%;overflow:hidden}
       </div>
     </div>
 
-    <p class="thanks">
-      <svg class="thanks-i" viewBox="0 0 100 100" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="m36.559 47.398c1.5195-0.61719 2.5078-2.0977 2.4922-3.7383-0.023437-1.3086-0.68359-2.5234-1.7695-3.2539s-2.4609-0.87891-3.6797-0.40625c-1.5898 0.61328-3.125 1.3438-4.6016 2.1914-7 4.0781-11 10.199-11 16.809s4 12.73 11 16.809c6.4336 3.5234 13.668 5.3125 21 5.1914 7.332 0.12109 14.566-1.668 21-5.1914 7-4.0781 11-10.199 11-16.809 0-1.9922-0.36719-3.9688-1.0781-5.8281-0.33594-1.0508-1.082-1.9141-2.0742-2.3906-0.98828-0.48047-2.1289-0.53125-3.1562-0.14062s-1.8516 1.1836-2.2734 2.1992c-0.42578 1.0117-0.41406 2.1562 0.03125 3.1602 0.36328 0.95703 0.55078 1.9766 0.55078 3 0 6.7305-8.1484 12.352-19 13.691v-20.691l19.578-9.8594c2.7109-1.3555 4.4219-4.125 4.4219-7.1562 0-3.0273-1.7109-5.8008-4.4219-7.1562l-16-8c-2.4805-1.2422-5.4297-1.1055-7.7891 0.35547-2.3594 1.4609-3.793 4.0391-3.7891 6.8164v45.891c-11.84-0.89062-21-6.75-21-13.891 0-4.8281 4.1914-9.0781 10.559-11.602zm18.441-20.398 16 8-16 8z"/></svg>
-      <span>Thanks for playing Great Links! <b id="puzzle-count">Now with 155 puzzles!</b></span>
-    </p>
-
     <h2 class="sec-h" id="past-h">Past rounds</h2>
     <div class="courses" id="past"></div>
   </section>
@@ -1751,13 +1734,6 @@ const holeResult = d => d <= -3 ? 'albatross' : d === -2 ? 'eagle' : d === -1 ? 
    TODAY · CLUB · YOU
    ═══════════════════════════════════════════════════════════════ */
 $('#wordmark').innerHTML = ['GREAT','LINKS'].map((w,r)=>`<span class="wm-row">${[...w].map((c,i)=>`<span style="animation-delay:${(r*5+i)*60}ms">${c}</span>`).join('')}</span>`).join('');
-
-// counted from the shipped payload, so the line can't drift from the content
-{
-  const n = DAYS.reduce((t, d) => t + d.holes.length, 0);
-  const el2 = $('#puzzle-count');
-  if(el2) el2.textContent = `Now with ${n} puzzles!`;
-}
 
 const dayPar = d => d.holes.reduce((s,h)=>s+par(h),0);
 
