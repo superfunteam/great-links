@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Great Links embed demo</title>
+<style>
+  body{margin:0;font:16px/1.5 Georgia,serif;color:#1b1b1b;background:#fff}
+  header{position:sticky;top:0;z-index:5;background:#0b3c5d;color:#fff;padding:14px 20px;font:600 18px/1.2 system-ui,sans-serif}
+  main{max-width:760px;margin:0 auto;padding:20px}
+  h1{font-size:28px;line-height:1.2;margin:8px 0 6px}
+  p.dek{color:#555;margin:0 0 18px}
+  #log{font:12px/1.5 ui-monospace,Menlo,monospace;background:#f4f4f2;border-radius:8px;padding:12px;max-height:180px;overflow:auto;white-space:pre-wrap}
+  footer{padding:40px 20px;color:#777;font:13px system-ui,sans-serif;text-align:center}
+</style>
+</head>
+<body>
+<header>A News Site (demo)</header>
+<main>
+  <h1>Play today's Great Links</h1>
+  <p class="dek">This page stands in for a partner's article page. The game below is loaded by embed.js.</p>
+
+  <div data-great-links data-top-offset="48"></div>
+  <script async src="/embed.js"></script>
+
+  <h2 style="font:600 15px system-ui,sans-serif;margin:24px 0 8px">Events this page received</h2>
+  <div id="log">waiting for the game…</div>
+</main>
+<footer>Footer of the host page</footer>
+<script>
+  var log = document.getElementById('log'), first = true;
+  document.addEventListener('greatlinks', function (e) {
+    if (first) { log.textContent = ''; first = false; }
+    log.textContent += e.detail.name + ' ' + JSON.stringify(e.detail.params) + '\n';
+    log.scrollTop = log.scrollHeight;
+  });
+</script>
+</body>
+</html>

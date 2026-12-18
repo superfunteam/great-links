@@ -195,3 +195,7 @@ Backroom mirrors the files into its database, and its Word pool page is read-onl
 ```bash
 node tools/pool.mjs stats
 ```
+
+## Embedding
+
+The game can run inside a partner's page or app. See [EMBED.md](EMBED.md): one script tag (`/embed.js`) writes an iframe, sizes it, backs up the player's account on the host page and passes game events to it. Who may frame the game is the `frame-ancestors` line in `netlify.toml`.

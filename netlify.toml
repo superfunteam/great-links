@@ -11,6 +11,28 @@
 [functions]
   node_bundler = "esbuild"
 
+# Who may put the game in a frame: ourselves, Michigan Public (its site, and
+# its CMS so editors can preview), and a developer's own machine. To add a
+# partner, add their address here. Function responses (the API, join links)
+# don't pass through these rules.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "frame-ancestors 'self' https://michiganpublic.org https://*.michiganpublic.org https://*.grovecms.org https://*.superfun.games http://localhost:* http://127.0.0.1:*"
+
+# The Backroom is never framed, by anyone.
+[[headers]]
+  for = "/backroom/*"
+  [headers.values]
+    Content-Security-Policy = "frame-ancestors 'none'"
+    X-Frame-Options = "DENY"
+
+# The loader partner pages include: short cache, so a fix reaches them quickly.
+[[headers]]
+  for = "/embed.js"
+  [headers.values]
+    Cache-Control = "public, max-age=600"
+
 # Friendlier URLs for the API
 [[redirects]]
   from = "/api/*"

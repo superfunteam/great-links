@@ -6,7 +6,8 @@ import { mkdirSync, copyFileSync, existsSync, rmSync, readdirSync, statSync, rea
 import { execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 
-const ASSETS = ['index.html', 'favicon.png', 'ogimage.png', 'site.webmanifest', 'sw.js', 'words.txt'];
+// embed.js is the loader partner sites include; embed-demo.html is a stand-in host page
+const ASSETS = ['index.html', 'favicon.png', 'ogimage.png', 'site.webmanifest', 'sw.js', 'words.txt', 'embed.js', 'embed-demo.html'];
 
 rmSync('public', { recursive: true, force: true });
 mkdirSync('public', { recursive: true });
