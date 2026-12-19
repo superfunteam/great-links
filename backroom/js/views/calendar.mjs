@@ -34,8 +34,11 @@ const autoBadge = (label) => h('span', {
   title: 'Auto-fills on publish',
 }, label);
 
-const statusBadge = (status, { long = false } = {}) => {
+const statusBadge = (status, { long = false, d = null } = {}) => {
   if (status === 'auto') return autoBadge(long ? 'Auto-fills on publish' : 'Auto');
+  // an auto-filled day nobody has reviewed: held back until the day before it plays
+  if (d?.held) return badge({ label: long ? 'Draft, needs review' : 'Draft', tone: 'amber', title: 'Filled automatically from the word pool. It goes live the day before it plays unless someone reviews it first.' });
+  if (d?.draft) return badge({ label: long ? 'Auto-filled, going live' : 'Auto-filled', tone: 'blue', title: 'Filled automatically and not reviewed. It plays tomorrow.' });
   const s = STATUS[status] || { label: status || 'Unknown', tone: 'neutral' };
   return badge({ label: s.label, tone: s.tone });
 };
@@ -114,7 +117,7 @@ const gridCell = (d, today) => {
       h('span', { class: 'flex items-center gap-x-1.5' },
       h('span', { class: isToday ? 'font-semibold text-brand-700 tabular-nums dark:text-brand-300' : isPast ? 'tabular-nums' : 'font-medium text-zinc-950 tabular-nums dark:text-white' }, dayNum(d.date)),
       d.unpublished ? editedDot() : null),
-      h('span', { class: 'min-w-0' }, statusBadge(d.status))),
+      h('span', { class: 'min-w-0' }, statusBadge(d.status, { d }))),
     h('span', { class: 'flex min-w-0' }, courseName(d)),
     h('span', { class: 'block text-sm/5' }, seedChips(d.seeds))),
     h('span', { class: 'flex flex-wrap items-center gap-x-2.5 text-zinc-500 dark:text-zinc-400', 'aria-hidden': 'true' }, counters(d), sponsorMark(d)));
@@ -157,7 +160,7 @@ const agendaRow = (d, today) => {
         h('div', { class: 'flex min-w-0 items-center gap-x-2 text-base/6' }, courseName(d), d.unpublished ? editedDot() : null),
         h('div', { class: 'text-base/6 sm:text-sm/5' }, seedChips(d.seeds)),
         h('div', { class: 'flex flex-wrap items-center gap-x-3 text-base/6 text-zinc-500 dark:text-zinc-400' }, counters(d), sponsorMark(d))),
-      h('div', { class: 'shrink-0', 'aria-hidden': 'true' }, statusBadge(d.status, { long: d.status === 'auto' }))));
+      h('div', { class: 'shrink-0', 'aria-hidden': 'true' }, statusBadge(d.status, { long: d.status === 'auto', d }))));
 };
 
 const agendaList = (days, today) =>
@@ -170,6 +173,7 @@ const legend = () => {
     h('ul', { role: 'list', class: 'flex flex-wrap gap-x-6 gap-y-2' },
       item(statusBadge('live'), 'Today’s course.'),
       item(statusBadge('scheduled'), 'Planned and saved.'),
+      item(statusBadge('scheduled', { d: { held: true } }), 'Filled automatically. Goes live the day before it plays unless reviewed first.'),
       item(statusBadge('past'), 'Already played.'),
       item(autoBadge('Auto'), 'Auto-fills on publish.'),
       item(editedDot(), 'Edited since the last publish.')),

@@ -3,7 +3,7 @@
 // staff password helpers. Usage: node tools/backroom-smoke.mjs
 import assert from 'node:assert/strict';
 import {
-  checkChain, checkDay, dayWarnings, checkNod, parOf, linksOf, normHole, daysBetween
+  checkChain, checkDay, dayWarnings, checkNod, parOf, linksOf, normHole, daysBetween, LONG_BY_WEEKDAY
 } from '../netlify/lib/chain.mjs';
 import { hashPassword, verifyPassword, secretEquals, hasRole, tempPassword } from '../netlify/lib/staff.mjs';
 import {
@@ -608,5 +608,91 @@ t('missing or junk usage -> 0', () => {
   assert.equal(costOf('claude-opus-5-5', null).costUsd, 0);
   assert.deepEqual(tokensOf({ input_tokens: -5, output_tokens: 'x' }), { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
 });
+
+
+console.log('autopilot supply');
+{
+  const { tierPairs, autoSupply, emergencyDay } = await import('../netlify/lib/autofill.mjs');
+  const { playable, byQuality } = await import('../netlify/lib/engine.mjs');
+  const pairs = parsePairs(readFileSync(new URL('./pairs.txt', import.meta.url), 'utf8'));
+  const seeds = parseSeeds(readFileSync(new URL('./seeds.txt', import.meta.url), 'utf8'));
+  const ratings = parseRatings(readFileSync(new URL('./pair-ratings.tsv', import.meta.url), 'utf8')).ratings;
+  const rate = (familiarity, flags = []) => ({ familiarity, flags });
+  t('tier A is rated 4+ with no flag; tier B allows a 3 and soft flags', () => {
+    const r = new Map([['hot dog', rate(5)], ['snake oil', rate(4, ['regional'])], ['tin ear', rate(3)],
+                       ['bad pair', rate(2)], ['rude one', rate(4, ['offensive'])]]);
+    const all = ['hot dog', 'snake oil', 'tin ear', 'bad pair', 'rude one', 'not rated'];
+    assert.deepEqual(tierPairs(all, r, 'A'), ['hot dog']);
+    assert.deepEqual(tierPairs(all, r, 'B'), ['hot dog', 'snake oil', 'tin ear']);
+  });
+  t('playable: weakest link and blocked flags', () => {
+    assert.equal(playable({ weakest: 4, flags: [] }), true);
+    assert.equal(playable({ weakest: 2, flags: [] }), false);
+    assert.equal(playable({ weakest: 5, flags: ['offensive'] }), false);
+    assert.equal(playable({ weakest: null, flags: [] }), true);
+    assert.equal(playable({ weakest: null, flags: [] }, { strict: true }), false);
+    const order = [{ words: ['B'], weakest: 3, familiarity: 4.5 }, { words: ['A'], weakest: 4, familiarity: 4 }].sort(byQuality);
+    assert.equal(order[0].weakest, 4);
+  });
+  const supply = autoSupply({ pairs, ratings, seeds });
+  t('the real pool yields a supply at every length', () => {
+    for (const n of [3, 4, 5]) assert.ok(supply.A[n].length >= 50, `tier A ${n}-word: ${supply.A[n].length}`);
+  });
+  t('supply chains are legal, marked auto, at most 4 a seed per tier, and tier B repeats nothing', () => {
+    const keys = new Set();
+    for (const tier of ['A', 'B']) for (const n of [3, 4, 5]) {
+      const per = new Map();
+      for (const h of supply[tier][n]) {
+        assert.deepEqual(checkChain(h.seed, h.words), []);
+        assert.equal(h.auto, true);
+        const k = h.words.join(' ');
+        assert.ok(!keys.has(k), 'duplicate ' + k); keys.add(k);
+        per.set(h.seed, (per.get(h.seed) || 0) + 1);
+        const min = Math.min(...h.links.map(l => ratings.get(l).familiarity));
+        assert.ok(min >= (tier === 'A' ? 4 : 3), `${k}: weakest ${min}`);
+      }
+      assert.ok([...per.values()].every(c => c <= 4));
+    }
+  });
+  t('used chains never come back', () => {
+    const first = supply.A[5].slice(0, 20).map(h => h.words.join(' '));
+    const again = autoSupply({ pairs, ratings, seeds, used: new Set(first) });
+    const keys = new Set([...again.A[5], ...again.B[5]].map(h => h.words.join(' ')));
+    assert.ok(first.every(k => !keys.has(k)));
+  });
+  t('emergency day: five legal holes, the weekday quota, a name', () => {
+    for (const date of ['2027-03-06', '2027-03-08', '2027-03-10']) {       // Sat 5, Mon 1, Wed 2
+      const day = emergencyDay({ date, supply, names: ['Fair Game', 'Wild Card'] });
+      assert.ok(day, date);
+      assert.deepEqual(checkDay(day), []);
+      assert.equal(day.holes.filter(h => h.words.length === 5).length, LONG_BY_WEEKDAY[new Date(date + 'T12:00:00Z').getUTCDay()]);
+      assert.ok(['Fair Game', 'Wild Card'].includes(day.name));
+    }
+  });
+  t('emergency day avoids seeds, links and names its neighbours use', () => {
+    const a = emergencyDay({ date: '2027-03-06', supply, names: ['Fair Game', 'Wild Card'] });
+    const b = emergencyDay({ date: '2027-03-07', supply, names: ['Fair Game', 'Wild Card'],
+      others: [{ date: '2027-03-06', name: a.name, holes: a.holes }] });
+    assert.ok(b);
+    const seedsA = new Set(a.holes.map(h => h.seed)), linksA = new Set(a.holes.flatMap(h => h.links));
+    assert.ok(b.holes.every(h => !seedsA.has(h.seed)));
+    assert.ok(b.holes.flatMap(h => h.links).every(l => !linksA.has(l)));
+    assert.notEqual(b.name, a.name);
+    assert.deepEqual(dayWarnings('2027-03-07', b.name, b.holes, [{ date: '2027-03-06', name: a.name, holes: a.holes }]), []);
+  });
+  t('emergency day: an empty supply gives null, never a broken day', () => {
+    const none = { A: { 3: [], 4: [], 5: [] }, B: { 3: [], 4: [], 5: [] } };
+    assert.equal(emergencyDay({ date: '2027-03-06', supply: none }), null);
+  });
+  t('emergency day relaxes the seed cooldown before giving up', () => {
+    const tiny = { A: { 3: supply.A[3].slice(0, 12), 4: supply.A[4].slice(0, 12), 5: supply.A[5].slice(0, 12) }, B: { 3: [], 4: [], 5: [] } };
+    const a = emergencyDay({ date: '2027-03-08', supply: tiny });
+    assert.ok(a);
+    const busy = [...tiny.A[3], ...tiny.A[4], ...tiny.A[5]].map(h => ({ seed: h.seed, words: ['ZZ'], links: [] }));
+    const b = emergencyDay({ date: '2027-03-08', supply: tiny, others: [{ date: '2027-02-20', name: 'x', holes: busy }] });
+    assert.ok(b, 'a day with a repeated seed beats no day');
+    assert.deepEqual(checkDay(b), []);
+  });
+}
 
 console.log(`\n${n} checks passed`);

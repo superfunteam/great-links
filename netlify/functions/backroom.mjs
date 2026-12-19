@@ -5,6 +5,7 @@
 // separate x-build-key header and keep their original semantics exactly.
 import { db, json, bad, oops, readJson, todayET, courseKey, cleanEmail, overLimit, DATE_RE } from '../lib/db.mjs';
 import { SCHEDULE } from '../lib/scheduledata.mjs';
+import { autopilotOf } from '../lib/autopilot.mjs';
 import { ensurePool, pairStatuses, loadEngine } from '../lib/pool.mjs';
 import { buildGraph, chainsForSeed, annotate } from '../lib/engine.mjs';
 import { FLAGS as POOL_FLAGS } from '../lib/pool-files.mjs';
@@ -27,7 +28,7 @@ const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const READ_OPS = new Set(['auth_logout', 'me', 'account_password', 'dashboard', 'calendar', 'day', 'day_check',
   'puzzles', 'puzzle_check', 'analytics', 'activity', 'errors', 'sponsors', 'sponsorship_report',
   'pool', 'seed_chains', 'ai_job', 'ai_jobs', 'ai_usage']);
-const EDITOR_OPS = new Set(['day_save', 'nod_save', 'puzzle_save', 'puzzle_archive', 'publish',
+const EDITOR_OPS = new Set(['day_save', 'day_approve', 'nod_save', 'puzzle_save', 'puzzle_archive', 'publish',
   'sponsor_save', 'sponsor_archive', 'sponsorship_save', 'sponsorship_delete',
   'ai_start']);
 const OWNER_OPS = new Set(['team', 'team_invite', 'team_update', 'team_remove', 'settings', 'settings_save', 'analytics_save', 'delete_player']);
@@ -42,6 +43,12 @@ const validDate = v => DATE_RE.test(String(v || '')) && !Number.isNaN(Date.parse
   && new Date(v + 'T12:00:00Z').toISOString().slice(0, 10) === v;
 const statusOf = (date, today, hasRow) =>
   date < today ? 'past' : date === today ? 'live' : hasRow ? 'scheduled' : 'auto';
+/** An auto-filled day nobody has reviewed. It is held back from players until
+ *  the day before it plays (build.mjs), so `held` is what needs an editor. */
+const draftOf = (row, date, today) => {
+  const draft = !!row?.draft && date > today;
+  return { draft, held: draft && date > addDays(today, 1) };
+};
 const staffName = v => {
   if (typeof v !== 'string') return null;
   const s = v.normalize('NFKC').replace(/[\u0000-\u001F\u007F<>]/g, '')
@@ -90,7 +97,7 @@ async function runwayOf(sql) {
     if (five < LONG_BY_WEEKDAY[wd]) break;
     five -= LONG_BY_WEEKDAY[wd]; days++;
   }
-  return { byLength, fiveWordWeeks: +(byLength[5] / 21).toFixed(1), fiveWordDays: days };
+  return { byLength, fiveWordWeeks: +(byLength[5] / 22).toFixed(1), fiveWordDays: days };
 }
 
 const nodRowsToMap = rows => {
@@ -227,7 +234,7 @@ export default async (req) => {
               from generate_series(${since14}::date, ${today}::date, interval '1 day') g(d)
               left join rounds r on r.play_date = g.d::date
               group by g.d order by g.d`,
-          sql`select day::text as date, name, holes from schedule_days
+          sql`select day::text as date, name, holes, draft from schedule_days
               where day between ${today}::date and ${addDays(today, 6)}::date order by day`,
           sql`select day::text as date, count(*)::int as n from hole_nods
               where day between ${today}::date and ${addDays(today, 6)}::date group by day`,
@@ -244,13 +251,14 @@ export default async (req) => {
         for (let i = 0; i < 7; i++) {
           const date = addDays(today, i), r = rowBy[date];
           upcoming.push({ date, name: r?.name || null, seeds: r ? (r.holes || []).map(h => h.seed) : [],
-                          status: statusOf(date, today, !!r), nods: nodsBy[date] || 0 });
+                          status: statusOf(date, today, !!r), ...draftOf(r, date, today), nods: nodsBy[date] || 0 });
         }
+        const autopilot = await autopilotOf(sql, today);
         return json({ ok: true,
           kpis: { players: k.players, active7: k.active7, roundsToday: k.rounds_today, rounds7: k.rounds7,
                   completion7: k.starts7 ? Math.min(1, +(k.rounds7 / k.starts7).toFixed(3)) : null,
                   nodClicks7: k.nod_clicks7 },
-          plays14: plays, runway, upcoming, recent: recent.map(auditRow),
+          plays14: plays, runway, upcoming, autopilot, recent: recent.map(auditRow),
           build: { builtAt: SCHEDULE.builtAt || null, dbStatus: SCHEDULE.dbStatus || 'unknown',
                    lastPublishAt: lastPub, unpublished } });
       }
@@ -261,7 +269,7 @@ export default async (req) => {
         const next = addDays(first, 40).slice(0, 7) + '-01';
         const last = addDays(next, -1);
         const [rows, plays, nods, lastPub, placements] = await Promise.all([
-          sql`select day::text as date, name, holes, updated_at, updated_by from schedule_days
+          sql`select day::text as date, name, holes, draft, updated_at, updated_by from schedule_days
               where day between ${first}::date and ${last}::date`,
           sql`select play_date::text as date, count(*)::int as n from rounds
               where play_date between ${first}::date and ${last}::date group by play_date`,
@@ -278,7 +286,7 @@ export default async (req) => {
         const days = [];
         for (let date = first; date <= last; date = addDays(date, 1)) {
           const r = rowBy[date], holes = r?.holes || [];
-          days.push({ date, name: r?.name || null, status: statusOf(date, today, !!r),
+          days.push({ date, name: r?.name || null, status: statusOf(date, today, !!r), ...draftOf(r, date, today),
             seeds: holes.map(h => h.seed), lengths: holes.map(h => (h.words || []).length),
             nods: nodsBy[date] || 0, plays: playsBy[date] || 0,
             sponsor: winners.has(date) ? { name: winners.get(date).sponsor.name, logoUrl: winners.get(date).sponsor.logoUrl } : null,
@@ -291,7 +299,7 @@ export default async (req) => {
         if (!validDate(body.date)) return bad('That is not a date.');
         const date = body.date;
         const [rows, nodRows, rounds, placements] = await Promise.all([
-          sql`select name, holes from schedule_days where day = ${date}::date`,
+          sql`select name, holes, draft from schedule_days where day = ${date}::date`,
           sql`select hole_idx, icon, text, label, url from hole_nods where day = ${date}::date order by hole_idx`,
           sql`select strokes, par, marks from rounds where play_date = ${date}::date`,
           placementsBetween(sql, date, date),
@@ -301,7 +309,7 @@ export default async (req) => {
         const nods = nodRowsToMap(nodRows);
         const holes = (row?.holes || []).map((h, i) => ({
           seed: h.seed, words: h.words, links: h.links || linksOf(h.words || []),
-          ...(h.alts ? { alts: h.alts } : {}), ...(nods[i] ? { nod: nods[i] } : {}) }));
+          ...(h.alts ? { alts: h.alts } : {}), ...(h.auto ? { auto: true } : {}), ...(nods[i] ? { nod: nods[i] } : {}) }));
         const perHole = holes.map((_, i) => {
           const per = rounds.map(r => (r.marks || [])[i]).filter(Boolean).map(holeStrokes);
           return { avg: per.length ? +(per.reduce((a, b) => a + b, 0) / per.length).toFixed(2) : null,
@@ -310,6 +318,7 @@ export default async (req) => {
         const avgVsPar = rounds.length
           ? +(rounds.reduce((t, r) => t + (r.strokes - r.par), 0) / rounds.length).toFixed(2) : null;
         return json({ ok: true, date, name: row?.name || null, status: statusOf(date, today, !!row),
+          ...draftOf(row, date, today), goesLive: row?.draft && date > today ? addDays(date, -1) : null,
           editable: date > today, holes,
           stats: { plays: rounds.length, avgVsPar, perHole },
           sponsor: won ? { id: won.sponsorId, name: won.sponsor.name, url: won.sponsor.url,
@@ -338,10 +347,10 @@ export default async (req) => {
         }
         const prev = await sql`select name, holes from schedule_days where day = ${date}::date`;
         await sql`
-          insert into schedule_days (day, name, holes, updated_at, updated_by)
-          values (${date}::date, ${name}, ${JSON.stringify(holes)}::jsonb, now(), ${me.id}::bigint)
+          insert into schedule_days (day, name, holes, updated_at, updated_by, draft)
+          values (${date}::date, ${name}, ${JSON.stringify(holes)}::jsonb, now(), ${me.id}::bigint, false)
           on conflict (day) do update set name = excluded.name, holes = excluded.holes,
-            updated_at = now(), updated_by = excluded.updated_by`;
+            updated_at = now(), updated_by = excluded.updated_by, draft = false`;
         await audit(sql, me, 'day.save', date, {
           name, seeds: holes.map(h => h.seed),
           before: prev[0] ? { name: prev[0].name, seeds: (prev[0].holes || []).map(h => h.seed) } : null });
@@ -502,6 +511,19 @@ export default async (req) => {
       case 'errors': {
         const rows = await sql`select ref, op, message, at from error_log order by at desc limit 50`;
         return json({ ok: true, items: rows, errors: rows });
+      }
+
+      // An editor has looked at an auto-filled day and is happy with it as it is.
+      case 'day_approve': {
+        if (!validDate(body.date)) return bad('That is not a date.');
+        const date = body.date;
+        if (!(date > today)) return bad('Only future days can be approved.', 409);
+        const rows = await sql`
+          update schedule_days set draft = false, updated_at = now(), updated_by = ${me.id}::bigint
+          where day = ${date}::date and draft returning name, holes`;
+        if (!rows.length) return bad('That day is not a draft.', 409);
+        await audit(sql, me, 'day.approve', date, { name: rows[0].name, seeds: (rows[0].holes || []).map(h => h.seed) });
+        return json({ ok: true });
       }
 
       case 'publish': {
@@ -1085,9 +1107,10 @@ async function checkPuzzle(sql, body) {
 /** Build-machine ops: identical semantics to the original backroom. */
 async function buildOp(sql, op, body) {
   if (op === 'build_data') {
-    const frozenDays = await sql`select day::text as day, name, holes from schedule_days order by day`;
+    const frozenDays = await sql`select day::text as day, name, holes, draft from schedule_days order by day`;
     const drafts = await sql`select seed, words, links from drafts where status = 'approved'`;
-    return json({ ok: true, frozenDays, drafts });
+    // caps tells build.mjs this backroom stores the draft flag, so it may auto-fill
+    return json({ ok: true, frozenDays, drafts, caps: { draft: true } });
   }
   const list = Array.isArray(body.days) ? body.days.slice(0, 100) : [];
   if (op === 'refreeze') {
@@ -1101,8 +1124,8 @@ async function buildOp(sql, op, body) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(d.date || ''))) continue;
     if (!Array.isArray(d.holes) || !d.holes.length || d.holes.length > 8) continue;
     const res = await sql`
-      insert into schedule_days (day, name, holes)
-      values (${d.date}::date, ${String(d.name || '').slice(0, 40)}, ${JSON.stringify(d.holes)}::jsonb)
+      insert into schedule_days (day, name, holes, draft)
+      values (${d.date}::date, ${String(d.name || '').slice(0, 40)}, ${JSON.stringify(d.holes)}::jsonb, ${d.draft === true})
       on conflict (day) do nothing returning day`;
     if (res.length) saved++;
   }

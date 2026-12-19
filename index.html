@@ -1850,15 +1850,31 @@ function showIntro(){
   if(fresh && !introRunning){ introRunning = true; playIntroDemo(); }
 }
 
+const TODAY_ASK = { date: null, done: null };   // one request per calendar day
 function renderToday(){
   const i = todayIdx();
   if(i < 0){                       // no course dated today
-    $('#today-date').textContent = prettyDay(todayKey());
+    // The page carries its own calendar, but it can be behind: a tab left open
+    // past midnight, or a build that didn't run. Ask the server for today's
+    // course once before calling the clubhouse closed.
+    const key = todayKey();
+    const asking = TODAY_ASK.date !== key;
+    if(asking){
+      TODAY_ASK.date = key;
+      fetch('/api/today').then(r => r.ok ? r.json() : null).then(res => {
+        const d = res && res.ok && res.day;
+        if(!d || d.date !== todayKey() || !Array.isArray(d.holes) || !d.holes.length) return;
+        if(DAYS.some(x => x.date === d.date)) return;
+        DAYS.push(d); DAYS.sort((x, y) => x.date < y.date ? -1 : 1);
+      }).catch(() => {}).then(() => { TODAY_ASK.done = key; renderToday(); });
+    }
+    const waiting = TODAY_ASK.done !== key;
+    $('#today-date').textContent = prettyDay(key);
     $('#today-card').innerHTML = `
       <div class="hero-card">
         <span class="hc-tag">Today</span>
-        <h2 class="hc-t flex">Clubhouse closed</h2>
-        <div class="hc-meta">No round today — play any past round below.</div>
+        <h2 class="hc-t flex">${waiting ? 'Opening the clubhouse' : 'Clubhouse closed'}</h2>
+        <div class="hc-meta">${waiting ? 'Fetching today’s course…' : 'No round today — play any past round below.'}</div>
       </div>`;
     showIntro();
     renderPast();

@@ -41,7 +41,7 @@ const runwayStats = (runway = {}) => {
     {
       label: 'Weeks of 5-word supply',
       value: h('span', { class: low ? 'text-amber-700 dark:text-amber-400' : null }, weeks == null ? '—' : weeks.toFixed(1)),
-      sub: low ? 'Below 3 weeks. Approve more.' : 'A week uses 21.',
+      sub: low ? 'Below 3 weeks. Approve more.' : 'A week uses 22.',
     },
   ]);
 };

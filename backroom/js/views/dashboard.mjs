@@ -14,6 +14,25 @@ const STATUS = {
 const DB_STATUS = { direct: ['Connected', 'brand'], 'via-site-api': ['Connected via site', 'brand'], 'repo-only': ['Repo only', 'amber'] };
 export const statusBadge = (s) => { const [l, t] = STATUS[s] || [s || 'Unknown', 'neutral']; return badge({ label: l, tone: t }); };
 
+// Says nothing when the calendar is safe and nothing waits; otherwise what is
+// wrong, or how many auto-filled drafts are waiting for a look.
+const autopilotNote = (a) => {
+  if (!a || (a.ok && !a.draftsHeld)) return null;
+  const bad = !a.ok;
+  const wrap = bad
+    ? 'bg-red-500/10 ring-red-500/20 dark:bg-red-500/10 dark:ring-red-500/20'
+    : 'bg-amber-400/10 ring-amber-500/20 dark:bg-amber-400/5 dark:ring-amber-400/20';
+  const title = bad ? 'The schedule needs attention'
+    : `${fmt.num(a.draftsHeld)} auto-filled ${a.draftsHeld === 1 ? 'day is' : 'days are'} waiting for review`;
+  const body = bad ? a.problems.join(' ')
+    : 'These days were filled from the word pool because the written puzzles ran short. Each one goes live the day before it plays, reviewed or not.';
+  return h('div', { role: bad ? 'alert' : 'status', class: `flex flex-wrap items-start justify-between gap-x-6 gap-y-3 rounded-xl p-4 ring-1 ring-inset ${wrap}` },
+    h('div', { class: 'grid min-w-0 flex-1 gap-y-1' },
+      h('p', { class: 'text-base/6 font-medium text-zinc-950 sm:text-sm/6 dark:text-white' }, title),
+      h('p', { class: 'text-base/6 text-pretty text-zinc-600 sm:text-sm/6 dark:text-zinc-300' }, body)),
+    !bad && a.nextDraft ? button({ label: 'Review the first one', size: 'sm', href: `#/day/${a.nextDraft}` }) : null);
+};
+
 const seedChips = (seeds = []) => h('span', { class: 'inline-flex flex-wrap gap-1' },
   seeds.map((s) => h('span', { class: 'rounded-sm bg-zinc-950/5 px-1 font-mono text-zinc-700 dark:bg-white/10 dark:text-zinc-300' }, String(s).toUpperCase())));
 
@@ -71,7 +90,7 @@ const runwayBlock = (runway = {}) => {
       ['5-word chains', h('span', { class: 'tabular-nums' }, fmt.num(by[5] ?? by['5'] ?? 0))],
     ]),
     h('p', { class: 'text-base/6 text-pretty text-zinc-500 sm:text-sm/6 dark:text-zinc-400' },
-      'A week uses 21 five-word chains. Approved drafts and the reserve both count.'));
+      'A week uses 22 five-word chains. Approved drafts and the reserve both count. When these run short, days fill automatically from the word pool as drafts.'));
 };
 
 export default async function view({ navigate, me }) {
@@ -85,7 +104,7 @@ export default async function view({ navigate, me }) {
     { key: 'name', label: 'Course', render: (r) => r.name || h('span', { class: 'text-zinc-500 dark:text-zinc-400' }, 'Untitled') },
     { key: 'seeds', label: 'Seeds', render: (r) => seedChips(r.seeds) },
     { key: 'nods', label: 'Nods', align: 'right', render: (r) => h('span', { class: 'tabular-nums' }, fmt.num(r.nods ?? 0)) },
-    { key: 'status', label: 'Status', align: 'right', render: (r) => statusBadge(r.status) },
+    { key: 'status', label: 'Status', align: 'right', render: (r) => (r.held ? statusBadge('draft') : statusBadge(r.status)) },
   ];
 
   return h('div', { class: 'grid gap-y-10' },
@@ -97,6 +116,8 @@ export default async function view({ navigate, me }) {
         canEdit ? button({ label: 'Plan the calendar', variant: 'primary', icon: 'calendar-days', href: '#/calendar' }) : null,
       ],
     }),
+
+    autopilotNote(d.autopilot),
 
     statGrid([
       { label: 'Players', value: fmt.num(k.players), sub: 'All time' },

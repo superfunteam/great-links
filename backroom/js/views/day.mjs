@@ -124,7 +124,7 @@ export default async function view({ params, navigate, canEdit }) {
         href: '#/sponsors', title: 'Open Sponsors',
         class: 'inline-flex max-w-56 items-center rounded-md bg-zinc-600/10 px-1.5 py-0.5 text-sm/5 font-medium whitespace-nowrap text-zinc-700 hover:bg-zinc-600/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 sm:text-xs/5 dark:bg-white/5 dark:text-zinc-400 dark:hover:bg-white/10',
       }, h('span', { class: 'truncate' }, `Sponsored by ${d.sponsor.name}`)) : null,
-      badge({ label: st.label, tone: st.tone }),
+      d.held ? badge({ label: 'Draft', tone: 'amber' }) : badge({ label: st.label, tone: st.tone }),
       h('div', { class: 'flex items-center gap-x-1' },
         button({ icon: 'chevron-left', variant: 'ghost', 'aria-label': 'Previous day', title: 'Previous day', onClick: () => go(`/day/${addDays(date, -1)}`) }),
         button({ label: 'Calendar', variant: 'ghost', onClick: () => go(`/calendar/${date.slice(0, 7)}`) }),
@@ -142,6 +142,19 @@ export default async function view({ params, navigate, canEdit }) {
       canEdit
         ? 'If you leave it empty, the next publish picks five holes from the approved pool and the reserve. To choose them yourself, fill in all five holes and save. Nods can be added once the course is saved.'
         : 'The next publish picks five holes from the approved pool and the reserve.'));
+  } else if (d.draft) {
+    // filled by the build from the word pool; nobody has looked at it yet
+    const approve = canEdit ? button({ label: 'Approve as it is', size: 'sm', variant: 'primary', onClick: (e) => busy(e.currentTarget, async () => {
+      try { await api('day_approve', { date }); toast('Approved. This day is no longer a draft.'); navigate(`/day/${date}`); }
+      catch (err) { toast(err.message || 'Could not approve this day.', { tone: 'error' }); }
+    }) }) : null;
+    const when = d.held ? `It goes live on ${fmt.date(d.goesLive)}, the day before it plays, whether or not anyone reviews it.`
+      : 'It has already gone live for tomorrow.';
+    notes.push(callout('amber', 'This course was filled automatically',
+      h('div', { class: 'grid gap-y-3' },
+        h('p', { class: 'text-base/6 text-pretty text-zinc-600 sm:text-sm/6 dark:text-zinc-300' },
+          `The written puzzles ran short, so these holes came from the word pool. ${when} ${canEdit ? 'Approve it, or change any hole and save.' : ''}`.trim()),
+        approve ? h('div', {}, approve) : null)));
   } else if (!canEdit) {
     notes.push(callout('info', 'You have view access', 'Ask an editor or the owner to make changes to this day.'));
   }

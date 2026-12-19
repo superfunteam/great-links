@@ -8,5 +8,6 @@ export default async () => {
   return new Response(`hook ${res.status}`);
 };
 
-// 05:00 UTC is just after midnight Eastern, after the day rolls over.
-export const config = { schedule: '0 5 * * *' };
+// 05:00 UTC is just after midnight Eastern, after the day rolls over. 17:00 UTC
+// (noon Eastern) runs it again, so one failed build never costs a day.
+export const config = { schedule: '0 5,17 * * *' };

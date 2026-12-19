@@ -84,7 +84,8 @@ Netlify DB (Postgres) behind Netlify Functions, routed at `/api/*`:
 | `POST /api/friend` | Add a friend by their public code |
 | `POST /api/claim` | Attach an email to this account |
 | `POST /api/signin` | Adopt the account on another device |
-| `GET /api/health` | Confirms a function can reach the database |
+| `GET /api/health` | 200 when the database answers and the calendar is safe (today and tomorrow have courses, a week is scheduled, the site built recently); 503 with reasons otherwise. Point an uptime monitor here |
+| `GET /api/today` | Today's course. The game asks only when its own page has none; if nothing is scheduled, one is made from the word pool and saved |
 
 Schema lives in `netlify/database/migrations/` and is applied automatically on deploy. Run
 the whole stack locally — static site, functions and a real local Postgres — with:
@@ -92,6 +93,19 @@ the whole stack locally — static site, functions and a real local Postgres —
 ```bash
 netlify dev
 ```
+
+## Autopilot
+
+The site rebuilds twice a day (`netlify/functions/daily-build.mjs`) and each build keeps the
+calendar 24 days ahead. Written holes (`puzzles.json` and approved drafts) are used first. When
+they cannot fill a day, the build draws chains from the rated word pool
+(`netlify/lib/autofill.mjs`): only pairs rated 4 or 5 with no flag, then a reserve that allows
+a 3. A day with any such hole is saved as a **draft**: editors see it in the Backroom and can
+approve or edit it, and it reaches players the day before it plays either way.
+
+If the page a player has loaded carries no course for today (a failed build, a tab left open
+past midnight), the game asks `/api/today`, which serves the scheduled course or makes one on
+the spot. `/api/health` reports whether any of this needs a person.
 
 ## The backroom
 

@@ -3,6 +3,8 @@
 // the result into index.html as base64 so view-source doesn't spoil answers.
 // Usage: node build.mjs
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { autoSupply } from './netlify/lib/autofill.mjs';
+import { parsePairs, parseSeeds, parseRatings } from './netlify/lib/pool-files.mjs';
 
 const HOLES_PER_DAY = 5;
 const COOLDOWN_DAYS = 3;          // a link may not return inside this window
@@ -55,7 +57,10 @@ if (errors.length) { console.error('✗ puzzles.json failed validation:\n  ' + e
 let sql = null;
 let writeFreeze = null;            // async (newDays) => how many were saved
 let dbStatus = 'repo-only';
-const frozen = new Map();          // date -> {name, holes}
+const frozen = new Map();          // date -> {name, holes, draft}
+// Auto-filled days are saved as drafts. Only a backroom that understands the
+// draft flag may receive them, or an older one would store them as final.
+let canDraft = false;
 const DB_URL = process.env.NETLIFY_DB_URL || process.env.NETLIFY_DATABASE_URL || null;
 const SITE = process.env.URL || 'https://great-links.superfun.games';
 const BR_KEY = process.env.BACKROOM_KEY || null;   // no fallback: unset means skip the API tier
@@ -69,7 +74,7 @@ const absorb = (draftRows, frozenRows) => {
     holes.push({ seed: d.seed, words: d.words, links: d.links });
     added++;
   }
-  frozenRows.forEach(r => frozen.set(r.day, { name: r.name, holes: r.holes }));
+  frozenRows.forEach(r => frozen.set(r.day, { name: r.name, holes: r.holes, draft: !!r.draft }));
   console.log(`db: ${added} draft(s) joined the pool · ${frozenRows.length} day(s) frozen (${dbStatus})`);
 };
 
@@ -78,16 +83,23 @@ if (DB_URL) {
     const { getDatabase } = await import('@netlify/database');
     sql = getDatabase({ connectionString: DB_URL }).sql;
     const drafts = await sql`select seed, words, links from drafts where status = 'approved'`;
-    const rows = await sql`select day::text as day, name, holes from schedule_days order by day`;
+    let rows;
+    try { rows = await sql`select day::text as day, name, holes, draft from schedule_days order by day`; canDraft = true; }
+    catch { rows = await sql`select day::text as day, name, holes from schedule_days order by day`; }
     dbStatus = 'direct';
     absorb(drafts, rows);
     writeFreeze = async newDays => {
       let saved = 0;
       for (const d of newDays) {
-        const res = await sql`
-          insert into schedule_days (day, name, holes)
-          values (${d.date}::date, ${d.name}, ${JSON.stringify(d.holes)}::jsonb)
-          on conflict (day) do nothing returning day`;
+        const res = canDraft
+          ? await sql`
+              insert into schedule_days (day, name, holes, draft)
+              values (${d.date}::date, ${d.name}, ${JSON.stringify(d.holes)}::jsonb, ${!!d.draft})
+              on conflict (day) do nothing returning day`
+          : await sql`
+              insert into schedule_days (day, name, holes)
+              values (${d.date}::date, ${d.name}, ${JSON.stringify(d.holes)}::jsonb)
+              on conflict (day) do nothing returning day`;
         if (res.length) saved++;
       }
       return saved;
@@ -112,12 +124,13 @@ if (!sql && BR_KEY) {
     };
     const data = await api({ op: 'build_data' });
     dbStatus = 'via-site-api';
+    canDraft = !!data.caps?.draft;
     absorb(data.drafts || [], data.frozenDays || []);
     writeFreeze = async newDays => {
       let saved = 0;
       for (let i = 0; i < newDays.length; i += 40) {
         const r = await api({ op: 'freeze', days: newDays.slice(i, i + 40)
-          .map(d => ({ date: d.date, name: d.name, holes: d.holes })) });
+          .map(d => ({ date: d.date, name: d.name, holes: d.holes, draft: !!d.draft })) });
         saved += r.saved || 0;
       }
       return saved;
@@ -175,6 +188,26 @@ const endDate = end.toISOString().slice(0, 10);
 const byKey = new Map();
 holes.forEach(h => byKey.set(h.words.join(' '), h));
 
+// ── autopilot supply ──────────────────────────────────────────────────────
+// When the written holes can't fill a day, the scheduler draws chains straight
+// from the rated word pool (netlify/lib/autofill.mjs). Such a day is a draft:
+// editors see it in the backroom, and it reaches players the day before it
+// plays whether or not anyone looked at it.
+const auto = { A: { 3: [], 4: [], 5: [] }, B: { 3: [], 4: [], 5: [] } };
+if (canDraft && !process.env.NO_AUTOFILL) {
+  try {
+    const used = new Set(byKey.keys());
+    frozen.forEach(f => f.holes.forEach(h => used.add(h.words.join(' '))));
+    const ratingsText = existsSync('tools/pair-ratings.tsv') ? readFileSync('tools/pair-ratings.tsv', 'utf8') : '';
+    Object.assign(auto, autoSupply({
+      pairs: parsePairs(readFileSync('tools/pairs.txt', 'utf8')),
+      seeds: parseSeeds(readFileSync('tools/seeds.txt', 'utf8')),
+      ratings: parseRatings(ratingsText).ratings, used }));
+    const n = t => [3, 4, 5].map(k => `${auto[t][k].length}×${k}`).join(' ');
+    console.log(`autopilot: ${n('A')} strong chains, ${n('B')} more in reserve`);
+  } catch (err) { console.log(`autopilot: no supply (${String(err.message).slice(0, 80)}); written holes only`); }
+} else console.log(`autopilot: off (${canDraft ? 'NO_AUTOFILL set' : 'the backroom cannot store drafts yet'})`);
+
 const nameUsed = new Map();        // course name -> last day index it appeared
 
 // Pre-pass: register every frozen day's state and reclaim its holes BEFORE
@@ -199,7 +232,7 @@ while (!exhausted && dateOf(dayIdx) <= endDate) {
   // a day that already shipped is replayed into the schedule verbatim
   if (frozen.has(date)) {
     const f = frozen.get(date);
-    days.push({ date, name: f.name, holes: f.holes, frozen: true });
+    days.push({ date, name: f.name, holes: f.holes, frozen: true, draft: f.draft });
     dayIdx++;
     continue;
   }
@@ -208,9 +241,11 @@ while (!exhausted && dateOf(dayIdx) <= endDate) {
   const wantLong = LONG_BY_WEEKDAY[wd];
   const picked = [], usedToday = new Set(), usedSeedToday = new Set(), usedWordsToday = new Set();
 
-  const take = (len) => {
-    for (let i = 0; i < pool[len].length; i++) {
-      const h = pool[len][i];
+  // written holes first, then the strong pool chains, then the reserve
+  const take = (len) => takeFrom(pool[len]) || takeFrom(auto.A[len]) || takeFrom(auto.B[len]);
+  const takeFrom = (list) => {
+    for (let i = 0; i < list.length; i++) {
+      const h = list[i];
       const ls = linksOf(h);
       if (ls.some(l => usedToday.has(l))) continue;
       // no word twice in one day's five holes — solving OUT in two chains in
@@ -226,7 +261,7 @@ while (!exhausted && dateOf(dayIdx) <= endDate) {
       const echoes = recent.some(r => dayIdx - r.day < ECHO_WINDOW &&
         [...r.words].filter(w => wordSet.has(w)).length >= ECHO_SHARE);
       if (echoes) continue;
-      pool[len].splice(i, 1);
+      list.splice(i, 1);
       ls.forEach(l => { usedToday.add(l); lastUsed.set(l, dayIdx); });
       h.words.forEach(w => usedWordsToday.add(w));
       seedUsed.set(h.seed, dayIdx); usedSeedToday.add(h.seed);
@@ -248,7 +283,7 @@ while (!exhausted && dateOf(dayIdx) <= endDate) {
   }
 
   if (picked.length < HOLES_PER_DAY) {           // pool spent — stop cleanly
-    picked.forEach(h => pool[h.words.length].push(h));
+    picked.forEach(h => { if (!h.auto) pool[h.words.length].push(h); });
     exhausted = true;
     break;
   }
@@ -261,13 +296,21 @@ while (!exhausted && dateOf(dayIdx) <= endDate) {
     if (!nameUsed.has(cand) || Math.abs(dayIdx - nameUsed.get(cand)) >= 45) { name = cand; break; }
   }
   nameUsed.set(name, dayIdx);
-  days.push({ date: dateOf(dayIdx), name, holes: picked });
+  days.push({ date: dateOf(dayIdx), name, holes: picked, draft: picked.some(h => h.auto) });
   dayIdx++;
 }
 
 // ── report + inject ───────────────────────────────────────────────────────
 const parOf = h => { const b = h.words.length - 1; return b + (b >= 4 ? 2 : 1); };
-const payload = { startDate, days: days.map(d => ({ date: d.date, name: d.name, holes: d.holes })) };
+// A draft reaches players the day before it plays (US Eastern); until then it
+// stays in the backroom for an editor to review. Holes ship without the marker.
+const tmr = new Date(todayET + 'T12:00:00Z');
+tmr.setUTCDate(tmr.getUTCDate() + 1);
+const tomorrowET = tmr.toISOString().slice(0, 10);
+const live = days.filter(d => !d.draft || d.date <= tomorrowET);
+const held = days.length - live.length;
+const payload = { startDate, days: live.map(d => ({ date: d.date, name: d.name,
+  holes: d.holes.map(({ auto: _a, ...h }) => h) })) };
 const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
 
 let html = readFileSync('index.html', 'utf8');
@@ -291,7 +334,7 @@ mkdirSync('netlify/lib', { recursive: true });
 const leftovers = [...pool[3], ...pool[4], ...pool[5]];
 writeFileSync('netlify/lib/scheduledata.mjs',
   '// generated by build.mjs — do not edit\n' +
-  'export const SCHEDULE = ' + JSON.stringify({ builtAt: new Date().toISOString(), dbStatus, days, leftovers }) + ';\n');
+  'export const SCHEDULE = ' + JSON.stringify({ builtAt: new Date().toISOString(), dbStatus, days, leftovers, courseNames }) + ';\n');
 // The word pool (tools/POOL.md): approved pairs, seeds and pair ratings. The
 // backroom mirrors these into its tables whenever they change.
 const ratingsText = existsSync('tools/pair-ratings.tsv') ? readFileSync('tools/pair-ratings.tsv', 'utf8')
@@ -307,9 +350,11 @@ console.log(`✓ ${days.length} days scheduled from ${holes.length} holes (${lef
 days.forEach((d, i) => {
   const wd = weekdayOf(i), want = LONG_BY_WEEKDAY[wd];
   const got = d.holes.filter(h => h.words.length === 5).length;
-  const flag = d.frozen ? '❄' : got === want ? ' ' : '!';
+  const flag = d.draft ? '✎' : d.frozen ? '❄' : got === want ? ' ' : '!';
   console.log(`  ${flag} ${d.date} ${wd}  ${d.name.padEnd(16)} par ${String(d.holes.reduce((s,h)=>s+parOf(h),0)).padStart(3)}  long ${got}/${want}  ${d.holes.map(h=>h.seed).join(' ')}`);
 });
 const short = days.filter((d,i)=>!d.frozen && d.holes.filter(h=>h.words.length===5).length !== LONG_BY_WEEKDAY[weekdayOf(i)]).length;
 if (short) console.log(`\n⚠ ${short} day(s) marked ! could not meet the weekday long-chain quota — pool needs more 5-word chains`);
+if (held) console.log(`\n✎ ${held} auto-filled draft day(s) held back for review; each goes live the day before it plays`);
+if (!live.some(d => d.date === todayET)) { console.error(`✗ no course for today (${todayET}); refusing to publish a closed clubhouse`); process.exit(1); }
 console.log(`\n${b64.length} bytes injected`);
