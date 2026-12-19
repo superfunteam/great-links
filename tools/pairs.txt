@@ -31,7 +31,6 @@ age spot
 air bag
 air borne
 air brush
-air conditioner
 air craft
 air date
 air drop
@@ -211,7 +210,6 @@ bad luck
 bad mouth
 bad seed
 bad taste
-bag gage
 bag pipe
 baked bean
 balance beam
@@ -497,7 +495,6 @@ board game
 board meeting
 board member
 board room
-board school
 board shorts
 board walk
 boarding gate
@@ -744,7 +741,6 @@ calendar year
 call back
 call box
 call center
-call girl
 call off
 call out
 call sign
@@ -833,7 +829,6 @@ cat call
 cat fight
 cat fish
 cat food
-cat house
 cat lady
 cat litter
 cat nap
@@ -847,7 +842,6 @@ catch up
 catch word
 cattle farm
 cauli flower
-cauliflower ear
 caution tape
 cave dweller
 cave in
@@ -1074,9 +1068,6 @@ con job
 con man
 concert ticket
 conch shell
-consolation prize
-construction paper
-continental shelf
 conveyor belt
 cook book
 cook off
@@ -1449,7 +1440,6 @@ dust cloud
 dust off
 dust pan
 dust storm
-e mail
 eagle eye
 ear ache
 ear buds
@@ -1516,8 +1506,6 @@ ever green
 evil eye
 exact match
 exchange rate
-exclamation mark
-exclamation point
 exercise bike
 exhaust pipe
 exit sign
@@ -1788,7 +1776,6 @@ floor plan
 floor show
 floor space
 floor walker
-flower arrangement
 flower bed
 flower box
 flower child
@@ -2023,7 +2010,6 @@ glass jaw
 glass ware
 glee club
 glove box
-glove compartment
 glow worm
 go around
 go back
@@ -2088,7 +2074,6 @@ grand prize
 grand slam
 grand son
 grand stand
-grandfather clock
 grape fruit
 grape juice
 grape leaf
@@ -2137,7 +2122,6 @@ ground hog
 ground level
 ground meat
 ground rule
-ground shake
 ground swell
 ground water
 ground work
@@ -2591,13 +2575,11 @@ jail cell
 jaw bone
 jazz band
 jelly bean
-jelly cake
 jelly fish
 jet black
 jet plane
 jig saw
 jitter bug
-job description
 job fair
 job hunt
 job interview
@@ -2816,7 +2798,6 @@ light bulb
 light headed
 light hearted
 light house
-light ning
 light pole
 light rail
 light show
@@ -2832,8 +2813,6 @@ lime green
 lime juice
 lime light
 lime stone
-line age
-line back
 line backer
 line break
 line cook
@@ -2970,7 +2949,6 @@ maple leaf
 maple tree
 marching band
 mark down
-mark er
 mark up
 market place
 market price
@@ -3068,7 +3046,6 @@ mince meat
 mind bending
 mind blowing
 mind control
-mind field
 mind frame
 mind game
 mind map
@@ -3185,7 +3162,6 @@ nautical mile
 navy bean
 navy blue
 neck line
-neighborhood watch
 neon sign
 nerve cell
 nerve center
@@ -3441,7 +3417,6 @@ pain threshold
 paint ball
 paint brush
 paint job
-pal ace
 palm leaf
 palm tree
 pan cake
@@ -3504,7 +3479,6 @@ pay check
 pay cut
 pay day
 pay load
-pay ment
 pay off
 pay phone
 pay roll
@@ -3624,7 +3598,6 @@ plane crash
 plane ride
 plane ticket
 plane trip
-plant er
 plant life
 plate glass
 play around
@@ -3644,7 +3617,6 @@ play pen
 play room
 play thing
 play time
-play write
 playing card
 plea deal
 plug in
@@ -3663,7 +3635,6 @@ pocket square
 pocket watch
 point blank
 point break
-point er
 point guard
 point man
 point out
@@ -3694,13 +3665,11 @@ pop up
 poppy seed
 porch light
 porch swing
-port able
 port city
 port hole
 port side
 port town
 port wine
-post age
 post card
 post game
 post hole
@@ -3842,7 +3811,6 @@ radio station
 raffle ticket
 rag weed
 rail car
-rail cross
 rail road
 rail way
 rail yard
@@ -4000,7 +3968,6 @@ room mate
 room number
 room rate
 room service
-room temperature
 room tone
 root ball
 root beer
@@ -4176,13 +4143,11 @@ sea shore
 sea sick
 sea side
 sea snake
-sea son
 sea turtle
 sea wall
 sea water
 sea weed
 search light
-season ing
 season ticket
 seat belt
 second chance
@@ -4246,7 +4211,6 @@ shift work
 shift worker
 shin bone
 ship mate
-ship ment
 ship wreck
 ship yard
 shirt collar
@@ -4390,7 +4354,6 @@ skin cancer
 skin care
 skin deep
 skin graft
-skin head
 skin tight
 skin tone
 skip rope
@@ -4639,12 +4602,10 @@ step up
 stepping stone
 sterling silver
 stick around
-stick er
 stick shift
 sticker price
 sticking point
 sticky rice
-still born
 still life
 stink bug
 stock broker
@@ -4721,7 +4682,6 @@ strike out
 string along
 string bean
 string cheese
-strip club
 strong arm
 strong hold
 strong man
@@ -4786,8 +4746,6 @@ supply chain
 support beam
 support staff
 supreme court
-sur face
-sur name
 sure fire
 surf board
 surround sound
@@ -5089,7 +5047,6 @@ traffic light
 trailer park
 train car
 train conductor
-train ing
 train ride
 train set
 train station
@@ -5126,7 +5083,6 @@ triple play
 truck bed
 truck cap
 truck farm
-truck food
 truck load
 truck stop
 truck yard
@@ -5234,7 +5190,6 @@ wall board
 wall clock
 wall flower
 wall mount
-wall nut
 wall outlet
 wall paper
 wall socket
@@ -5329,7 +5284,6 @@ weight loss
 weight room
 well off
 well water
-wet dream
 wet land
 wet suit
 wheat field
@@ -5381,7 +5335,6 @@ wind down
 wind fall
 wind farm
 wind mill
-wind ow
 wind pipe
 wind power
 wind shield
@@ -5514,7 +5467,6 @@ yacht club
 yard arm
 yard bird
 yard dog
-yard house
 yard line
 yard sale
 yard sign

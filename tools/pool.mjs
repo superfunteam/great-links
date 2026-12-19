@@ -63,6 +63,9 @@ const USAGE = `Word pool curation (no AI calls; see tools/POOL.md)
   node tools/pool.mjs reject <item…> | --all [pairs | seeds]
       Move proposals into tools/pairs-rejected.txt / tools/seeds-rejected.txt.
       Items: a pair is "two words" (quote it), a seed is one word.
+  node tools/pool.mjs retire "two words" … [--file F]
+      Take approved pairs out of the pool (tools/pairs.txt → pairs-rejected.txt),
+      and list the written holes in puzzles.json that still use them.
 
   node tools/pool.mjs clean
       Delete tools/.work (exports and agent output).
@@ -521,6 +524,26 @@ function move(action, items, opt) {
   if (action === 'accept' && pairs.length) console.log('New pairs have no rating yet: node tools/pool.mjs rate export');
 }
 
+// ── retire ──────────────────────────────────────────────────────────────────
+function retire(items, opt) {
+  const S = load();
+  if (opt.file) items = [...items, ...read(String(opt.file)).split('\n').map(l => l.split('\t')[0].trim()).filter(Boolean)];
+  if (!items.length) die('give the approved pairs to retire, e.g. retire "wind ow"');
+  const approved = new Set(S.pairs);
+  const gone = [...new Set(items.map(normPhrase))];
+  const missing = gone.filter(p => !approved.has(p));
+  if (missing.length) die(`not approved pairs: ${missing.map(m => `"${m}"`).join(', ')}`);
+  const drop = new Set(gone);
+  write(P.pairs, read(P.pairs).split('\n').filter(l => !drop.has(l.trim().toLowerCase())).join('\n'));
+  write(P.pairsRejected, addToList(read(P.pairsRejected), gone, 'pairs'));
+  console.log(`Retired ${gone.length} pair(s) into ${rel(P.pairsRejected)}: ${gone.join(', ')}`);
+  const hit = usedHoles().filter(h => (h.links || []).some(l => drop.has(String(l).toLowerCase())));
+  if (hit.length) {
+    console.log(`\n${hit.length} written hole(s) in puzzles.json still use them:`);
+    for (const h of hit) console.log(`  ${h.seed}: ${h.words.join(' ')}`);
+  }
+}
+
 // ── main ────────────────────────────────────────────────────────────────────
 const { pos, opt } = parseArgs(process.argv.slice(2));
 const [cmd, sub, sub2, ...rest] = pos;
@@ -543,6 +566,7 @@ switch (cmd) {
     if (sub && !['pairs', 'seeds'].includes(sub)) die('review [pairs | seeds]');
     review(sub); break;
   case 'accept': case 'reject': move(cmd, [sub, sub2, ...rest].filter(Boolean), opt); break;
+  case 'retire': retire([sub, sub2, ...rest].filter(Boolean), opt); break;
   case 'clean': rmSync(P.work, { recursive: true, force: true }); console.log(`Deleted ${rel(P.work)}.`); break;
   default: console.log(USAGE); die(`unknown command "${cmd}"`);
 }

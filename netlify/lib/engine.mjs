@@ -205,9 +205,25 @@ export function annotate(chains, ctx) {
       inPool: ctx.inPool.has(k), served: !!lastServed, lastServed,
       seedLastServed: latest(ctx.seedDates.get(c.seed)),
       familiarity: ratings.length ? +(ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(2) : null,
+      // the weakest link decides a chain; null until every link is rated
+      weakest: ratings.length === (c.links || linksOf(c.words)).length ? Math.min(...ratings) : null,
       flags: [...flags].sort(), pendingLinks };
   });
 }
+
+/** Flags that keep a chain out of anything a machine picks. */
+export const BLOCK_FLAGS = ['offensive', 'not_a_phrase', 'brand'];
+/** Good enough to offer: no blocked flag and no link rated below `min`
+ *  (annotated chains only). An unrated chain passes unless strict. */
+export function playable(c, { min = 3, strict = false } = {}) {
+  if ((c.flags || []).some(f => BLOCK_FLAGS.includes(f))) return false;
+  if (c.weakest == null) return !strict;
+  return c.weakest >= min;
+}
+/** Best first: weakest link, then average familiarity, then alphabetical. */
+export const byQuality = (a, b) => (b.weakest ?? 3.5) - (a.weakest ?? 3.5)
+  || (b.familiarity ?? 3.5) - (a.familiarity ?? 3.5)
+  || chainKey(a.words).localeCompare(chainKey(b.words));
 
 /** True if the seed plays within `window` days of date (either side). */
 export function seedNear(ctx, seed, date, window) {
@@ -219,7 +235,6 @@ export function seedNear(ctx, seed, date, window) {
  *  familiarity first (unrated counts as 3.5), then cap the total, round-robin
  *  across seeds so no single seed dominates. */
 export function diverse(chains, { per = 3, total = 300 } = {}) {
-  const fam = c => c.familiarity ?? 3.5;
   const bySeed = new Map();
   for (const c of chains) {
     if (!bySeed.has(c.seed)) bySeed.set(c.seed, []);
@@ -227,7 +242,7 @@ export function diverse(chains, { per = 3, total = 300 } = {}) {
   }
   const lists = [];
   for (const list of bySeed.values()) {
-    list.sort((a, b) => fam(b) - fam(a) || chainKey(a.words).localeCompare(chainKey(b.words)));
+    list.sort(byQuality);
     const kept = [];
     for (const c of list) {
       const s = new Set(c.words);
@@ -237,7 +252,7 @@ export function diverse(chains, { per = 3, total = 300 } = {}) {
     }
     lists.push(kept);
   }
-  lists.sort((a, b) => fam(b[0]) - fam(a[0]) || a[0].seed.localeCompare(b[0].seed));
+  lists.sort((a, b) => byQuality(a[0], b[0]));
   const out = [];
   for (let round = 0; out.length < total && round < per; round++)
     for (const l of lists) { if (l[round]) out.push(l[round]); if (out.length >= total) break; }

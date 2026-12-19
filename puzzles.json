@@ -620,22 +620,6 @@
       ]
     },
     {
-      "seed": "ATLAS",
-      "words": [
-        "APPLE",
-        "TREE",
-        "LINE",
-        "AGE",
-        "SPOT"
-      ],
-      "links": [
-        "apple tree",
-        "tree line",
-        "line age",
-        "age spot"
-      ]
-    },
-    {
       "seed": "BAT",
       "words": [
         "BAD",
@@ -1951,20 +1935,6 @@
         "clothes line",
         "line up",
         "up beat"
-      ]
-    },
-    {
-      "seed": "COLA",
-      "words": [
-        "CALL",
-        "OUT",
-        "LINE",
-        "AGE"
-      ],
-      "links": [
-        "call out",
-        "out line",
-        "line age"
       ]
     },
     {
@@ -3533,22 +3503,6 @@
         "head on",
         "on time",
         "time out"
-      ]
-    },
-    {
-      "seed": "POLAR",
-      "words": [
-        "PLAY",
-        "OFF",
-        "LINE",
-        "AGE",
-        "RANGE"
-      ],
-      "links": [
-        "play off",
-        "off line",
-        "line age",
-        "age range"
       ]
     },
     {
@@ -6474,22 +6428,6 @@
       ]
     },
     {
-      "seed": "HALAL",
-      "words": [
-        "HOT",
-        "AIR",
-        "LINE",
-        "AGE",
-        "LIMIT"
-      ],
-      "links": [
-        "hot air",
-        "air line",
-        "line age",
-        "age limit"
-      ]
-    },
-    {
       "seed": "HALO",
       "words": [
         "HOT",
@@ -7151,22 +7089,6 @@
       "links": [
         "kick in",
         "in take"
-      ]
-    },
-    {
-      "seed": "KOALA",
-      "words": [
-        "KEEP",
-        "ON",
-        "AIR",
-        "LINE",
-        "AGE"
-      ],
-      "links": [
-        "keep on",
-        "on air",
-        "air line",
-        "line age"
       ]
     },
     {
@@ -7982,22 +7904,6 @@
       ]
     },
     {
-      "seed": "MOLAR",
-      "words": [
-        "MOUTH",
-        "OFF",
-        "LINE",
-        "AGE",
-        "RANGE"
-      ],
-      "links": [
-        "mouth off",
-        "off line",
-        "line age",
-        "age range"
-      ]
-    },
-    {
       "seed": "MOLD",
       "words": [
         "MAKE",
@@ -8556,20 +8462,6 @@
       ]
     },
     {
-      "seed": "OPAL",
-      "words": [
-        "OUT",
-        "POST",
-        "AGE",
-        "LIMIT"
-      ],
-      "links": [
-        "out post",
-        "post age",
-        "age limit"
-      ]
-    },
-    {
       "seed": "OPT",
       "words": [
         "OVER",
@@ -8675,18 +8567,6 @@
       "links": [
         "off white",
         "white noise"
-      ]
-    },
-    {
-      "seed": "PAL",
-      "words": [
-        "POST",
-        "AGE",
-        "LIMIT"
-      ],
-      "links": [
-        "post age",
-        "age limit"
       ]
     },
     {
@@ -10848,22 +10728,6 @@
       ]
     },
     {
-      "seed": "SOLAR",
-      "words": [
-        "SELL",
-        "OUT",
-        "LINE",
-        "AGE",
-        "RANGE"
-      ],
-      "links": [
-        "sell out",
-        "out line",
-        "line age",
-        "age range"
-      ]
-    },
-    {
       "seed": "SOLD",
       "words": [
         "SCREW",
@@ -11041,30 +10905,6 @@
       "links": [
         "school play",
         "play around"
-      ]
-    },
-    {
-      "seed": "SPA",
-      "words": [
-        "SEA",
-        "PORT",
-        "ABLE"
-      ],
-      "links": [
-        "sea port",
-        "port able"
-      ]
-    },
-    {
-      "seed": "SPA",
-      "words": [
-        "SIGN",
-        "POST",
-        "AGE"
-      ],
-      "links": [
-        "sign post",
-        "post age"
       ]
     },
     {
@@ -11829,18 +11669,6 @@
       "links": [
         "table wine",
         "wine opener"
-      ]
-    },
-    {
-      "seed": "TWO",
-      "words": [
-        "TAIL",
-        "WIND",
-        "OW"
-      ],
-      "links": [
-        "tail wind",
-        "wind ow"
       ]
     },
     {

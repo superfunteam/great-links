@@ -7,7 +7,7 @@
 // can't slip through. The word pool itself (pairs, seeds, ratings) is curated
 // locally from the repo files (tools/pool.mjs, tools/POOL.md); no AI job here
 // ever changes it.
-import { chainsForSeed, annotate, diverse, seedNear, chainKey } from './engine.mjs';
+import { chainsForSeed, annotate, diverse, seedNear, chainKey, playable, byQuality } from './engine.mjs';
 import {
   SEED_RE, SEED_COOLDOWN, HOLES_PER_DAY, LONG_BY_WEEKDAY, checkDay, dayWarnings, normHole
 } from './chain.mjs';
@@ -102,7 +102,7 @@ What makes a good chain:
 - The intended word should be reachable from its neighbours. A link that could be finished many ways is fine as long as the intended one is common.
 - Variety: different vocabulary across chains. Avoid leaning on the same filler words (OUT, OFF, UP, OVER) again and again, and avoid picks that share words with each other.
 
-Familiarity ratings (1 to 5, average of the links' ratings, when known) and flags come from earlier reviews. Use them as hints, but trust your own judgement of how common each link is.`;
+Familiarity ratings (1 to 5: "fam" is the average of the links' ratings and "weakest link" the lowest, when known) and flags come from earlier reviews. Use them as hints, but trust your own judgement of how common each link is.`;
 
 const THEME_RULE = `If a theme is given, prefer chains whose words evoke it, but a strong chain off theme always beats a weak chain on theme. Never pick a weak chain just to fit the theme, and say so in "why" when a pick is only loosely on theme.`;
 
@@ -135,14 +135,14 @@ export const SCHEMA = {
 
 // ── candidate lists ─────────────────────────────────────────────────────────
 
-const famText = c => (c.familiarity == null ? '' : ` fam ${c.familiarity}`);
+const famText = c => (c.familiarity == null ? '' : ` fam ${c.familiarity}${c.weakest == null ? '' : `, weakest link ${c.weakest}`}`);
 const flagText = c => (c.flags?.length ? ` flags: ${c.flags.join(', ')}` : '');
 export const listLines = (cands, { source = false } = {}) => cands.map((c, i) =>
   `${i}. ${chainText(c.words)} (${c.words.length} words${source ? ', ' + c.source : ''})${famText(c)}${flagText(c)}`).join('\n');
 
 /** seed_chains: every engine chain for the seed, unused unless includeUsed. */
 export function seedCandidates(graph, ctx, { seed, includeUsed = false }) {
-  const all = annotate(chainsForSeed(graph, seed), ctx);
+  const all = annotate(chainsForSeed(graph, seed), ctx).filter(c => playable(c)).sort(byQuality);
   return (includeUsed ? all : all.filter(c => !c.inPool && !c.served)).slice(0, MAX_SEED_CANDIDATES);
 }
 
@@ -158,7 +158,7 @@ export function puzzleCandidates(graph, ctx, seeds, { length = null, today }) {
   for (const seed of seeds) {
     if (length && seed.length !== length) continue;
     if (seedNear(ctx, seed, today, SEED_COOLDOWN)) continue;
-    const list = annotate(chainsForSeed(graph, seed, { cap: 300 }), ctx).filter(c => !c.inPool && !c.served);
+    const list = annotate(chainsForSeed(graph, seed, { cap: 300 }), ctx).filter(c => !c.inPool && !c.served && playable(c));
     out.push(...list);
   }
   return diverse(out, { per: 3, total: 300 });
@@ -173,13 +173,13 @@ export function puzzlePrompt(input, cands) {
  *  none whose seed plays within SEED_COOLDOWN of the date. */
 export function courseCandidates(graph, ctx, { pool, seeds, date }) {
   const seen = new Set(), out = [];
-  const ok = c => !seen.has(chainKey(c.words)) && !c.served && !c.pendingLinks.length && !seedNear(ctx, c.seed, date, SEED_COOLDOWN);
+  const ok = c => !seen.has(chainKey(c.words)) && !c.served && !c.pendingLinks.length && playable(c) && !seedNear(ctx, c.seed, date, SEED_COOLDOWN);
   const poolList = annotate(pool.map(h => ({ seed: h.seed, words: h.words })), ctx).filter(ok);
   for (const c of diverse(poolList, { per: 2, total: 200 })) { seen.add(chainKey(c.words)); out.push({ ...c, source: 'pool' }); }
   const fresh = [];
   for (const seed of seeds) {
     if (seedNear(ctx, seed, date, SEED_COOLDOWN)) continue;
-    fresh.push(...annotate(chainsForSeed(graph, seed, { cap: 300 }), ctx).filter(c => !c.inPool && ok(c)));
+    fresh.push(...annotate(chainsForSeed(graph, seed, { cap: 300 }), ctx).filter(c => !c.inPool && ok(c) && playable(c)));
   }
   // five-word chains are the scarce resource: make sure plenty are offered
   const five = diverse(fresh.filter(c => c.words.length === 5), { per: 2, total: 60 });
